@@ -162,15 +162,62 @@ class ScorerStore:
         if len(names) > MAX_PLAYERS:
             raise ScorerError("too_many_players", "Too many players")
         game = _new_game(names)
+        self._save_current_to_past()
+        self.current = game
+        self._changed()
+
+    def _save_current_to_past(self) -> None:
+        """Keep the current game in Past games, unless it has no scores."""
         if _has_scores(self.current):
-            self.current["ended"] = dt_util.utcnow().isoformat()
+            self.current["saved_at"] = dt_util.utcnow().isoformat()
             self.past.insert(0, self.current)
             del self.past[MAX_PAST_GAMES:]
+
+    def _check_open(self) -> None:
+        if self.current.get("finished_at"):
+            raise ScorerError("game_finished", "This game has ended. Undo the end to change it.")
+
+    @callback
+    def load_game(self, game_id: str) -> None:
+        """Make a past game the current one; the current game is saved first."""
+        for game in self.past:
+            if game["id"] == game_id:
+                break
+        else:
+            raise ScorerError("not_found", "That past game doesn't exist")
+        self.past.remove(game)
+        game.pop("saved_at", None)
+        self._save_current_to_past()
         self.current = game
         self._changed()
 
     @callback
+    def end_game(self, low_wins: bool) -> list[str]:
+        """Finish the game and declare the winner (ties share the win)."""
+        self._check_open()
+        if not _has_scores(self.current):
+            raise ScorerError("no_scores", "Add some scores before ending the game")
+        totals = {p["id"]: sum(e["value"] for e in p["entries"]) for p in self.current["players"]}
+        best = min(totals.values()) if low_wins else max(totals.values())
+        winners = [pid for pid, total in totals.items() if total == best]
+        self.current["finished_at"] = dt_util.utcnow().isoformat()
+        self.current["low_wins"] = bool(low_wins)
+        self.current["winners"] = winners
+        self._changed()
+        return winners
+
+    @callback
+    def undo_end_game(self) -> None:
+        """Reopen a finished game exactly as it was."""
+        if not self.current.get("finished_at"):
+            raise ScorerError("not_finished", "This game hasn't ended")
+        self.current.pop("finished_at", None)
+        self.current.pop("winners", None)
+        self._changed()
+
+    @callback
     def add_player(self, name: str) -> str:
+        self._check_open()
         if len(self.current["players"]) >= MAX_PLAYERS:
             raise ScorerError("too_many_players", "Too many players")
         player = _new_player(name)
@@ -185,11 +232,13 @@ class ScorerStore:
 
     @callback
     def remove_player(self, player_id: str) -> None:
+        self._check_open()
         self.current["players"].remove(self._player(player_id))
         self._changed()
 
     @callback
     def add_score(self, player_id: str, value: Any) -> str:
+        self._check_open()
         player = self._player(player_id)
         if len(player["entries"]) >= MAX_SCORES:
             raise ScorerError("too_many_scores", "Too many scores")
@@ -200,12 +249,14 @@ class ScorerStore:
 
     @callback
     def set_score(self, player_id: str, entry_id: str, value: Any) -> None:
+        self._check_open()
         player = self._player(player_id)
         self._entry(player, entry_id)["value"] = _clean_score(value)
         self._changed()
 
     @callback
     def delete_score(self, player_id: str, entry_id: str) -> None:
+        self._check_open()
         player = self._player(player_id)
         player["entries"].remove(self._entry(player, entry_id))
         self._changed()

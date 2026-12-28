@@ -156,3 +156,79 @@ async def test_not_loaded(hass, hass_ws_client):
     client = await hass_ws_client(hass)
     res = await _ws(client, 1, type=f"{DOMAIN}/get")
     assert not res["success"]
+
+
+async def test_end_game_and_undo(hass, setup_entry, hass_ws_client):
+    client = await hass_ws_client(hass)
+    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A", "B", "C"])
+    a, b, c = (p["id"] for p in res["result"]["current"]["players"])
+    await _ws(client, 2, type=f"{DOMAIN}/add_score", player_id=a, value=10)
+    await _ws(client, 3, type=f"{DOMAIN}/add_score", player_id=b, value=10)
+    await _ws(client, 4, type=f"{DOMAIN}/add_score", player_id=c, value=3)
+
+    res = await _ws(client, 5, type=f"{DOMAIN}/end_game")
+    game = res["result"]["current"]
+    assert game["finished_at"]
+    assert game["low_wins"] is False
+    assert set(game["winners"]) == {a, b}  # a tie shares the win
+
+    # A finished game can't be scored.
+    res = await _ws(client, 6, type=f"{DOMAIN}/add_score", player_id=a, value=1)
+    assert res["error"]["code"] == "game_finished"
+    res = await _ws(client, 7, type=f"{DOMAIN}/end_game")
+    assert res["error"]["code"] == "game_finished"
+
+    res = await _ws(client, 8, type=f"{DOMAIN}/undo_end_game")
+    game = res["result"]["current"]
+    assert "finished_at" not in game and "winners" not in game
+    assert _values(res["result"], 0) == [10]
+
+    res = await _ws(client, 9, type=f"{DOMAIN}/end_game", low_wins=True)
+    assert res["result"]["current"]["winners"] == [c]
+    assert res["result"]["current"]["low_wins"] is True
+
+
+async def test_end_game_needs_scores(hass, setup_entry, hass_ws_client):
+    client = await hass_ws_client(hass)
+    await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A"])
+    res = await _ws(client, 2, type=f"{DOMAIN}/end_game")
+    assert res["error"]["code"] == "no_scores"
+    res = await _ws(client, 3, type=f"{DOMAIN}/undo_end_game")
+    assert res["error"]["code"] == "not_finished"
+
+
+async def test_load_past_game(hass, setup_entry, hass_ws_client):
+    """New game saves the current one; loading swaps it back, nothing is lost."""
+    client = await hass_ws_client(hass)
+    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A"])
+    a = res["result"]["current"]["players"][0]["id"]
+    await _ws(client, 2, type=f"{DOMAIN}/add_score", player_id=a, value=7)
+    first_id = res["result"]["current"]["id"]
+
+    res = await _ws(client, 3, type=f"{DOMAIN}/new_game", players=["B"])
+    b = res["result"]["current"]["players"][0]["id"]
+    await _ws(client, 4, type=f"{DOMAIN}/add_score", player_id=b, value=3)
+    second_id = res["result"]["current"]["id"]
+
+    res = await _ws(client, 5, type=f"{DOMAIN}/load_game", game_id=first_id)
+    assert res["result"]["current"]["id"] == first_id
+    assert "saved_at" not in res["result"]["current"]
+    assert [g["id"] for g in res["result"]["past"]] == [second_id]
+
+    # Scoring carries on in the loaded game.
+    res = await _ws(client, 6, type=f"{DOMAIN}/add_score", player_id=a, value=1)
+    assert _values(res["result"], 0) == [7, 1]
+
+    res = await _ws(client, 7, type=f"{DOMAIN}/load_game", game_id="nope")
+    assert res["error"]["code"] == "not_found"
+
+
+async def test_load_skips_empty_current_game(hass, setup_entry, hass_ws_client):
+    client = await hass_ws_client(hass)
+    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A"])
+    a = res["result"]["current"]["players"][0]["id"]
+    await _ws(client, 2, type=f"{DOMAIN}/add_score", player_id=a, value=7)
+    first_id = res["result"]["current"]["id"]
+    await _ws(client, 3, type=f"{DOMAIN}/new_game")  # empty game now current
+    res = await _ws(client, 4, type=f"{DOMAIN}/load_game", game_id=first_id)
+    assert res["result"]["past"] == []

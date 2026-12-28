@@ -60,6 +60,26 @@ const PALETTE = [
 
 const colourFor = (index) => PALETTE[index % PALETTE.length];
 
+/** "E wins with 120" or "Tie: A and B on 50" for a finished game. */
+const winnerText = (game) => {
+  const winners = game.players.filter((p) => (game.winners || []).includes(p.id));
+  if (!winners.length) return "";
+  const score = plain(sumOf(winners[0]));
+  if (winners.length === 1) return `${winners[0].name} wins with ${score}`;
+  const names = winners.map((p) => p.name);
+  const list = `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `Tie: ${list} on ${score}`;
+};
+
+const gameDate = (game) =>
+  new Date(game.finished_at || game.saved_at || game.ended || game.created).toLocaleString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
 // Narrowest a player's lane gets before players drop onto another row.
 const LANE_MIN = 76;
 const LANE_GAP = 6;
@@ -200,6 +220,20 @@ const STYLES = `
   .past-item .when { color: var(--gs-muted); font-size: .85em; margin-top: 2px; }
   .past-item .scores { font-size: 1.05em; display: flex; flex-wrap: wrap; gap: 6px; }
   .past-item .ps { display: inline-flex; align-items: center; gap: 4px; }
+  .past-item .result { margin-top: 4px; font-size: .95em; }
+  .past-btns { display: flex; flex-direction: column; gap: 4px; flex: none; }
+  .past-btns .btn { min-height: 40px; padding: 0 14px; }
+  .seg { display: flex; gap: 6px; margin: 10px 0; }
+  .seg .btn { flex: 1; border: 1px solid var(--gs-line); background: none; }
+  .seg .btn.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
+  .preview { text-align: center; font-size: 1.15em; font-weight: 600; margin: 12px 0 4px; }
+  .banner {
+    text-align: center; padding: 12px 8px; margin-bottom: 10px; border-radius: 14px;
+    background: var(--secondary-background-color, rgba(0,0,0,.04));
+  }
+  .banner .big { font-size: 1.3em; font-weight: 700; }
+  .banner .sub { color: var(--gs-muted); font-size: .9em; margin-top: 2px; }
+  .lane.won .foot { border-top-color: var(--pc); }
   .past-item .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pc); display: inline-block; }
 `;
 
@@ -364,11 +398,15 @@ class GamesScorerView extends HTMLElement {
     // left and the next score on the right; the last line holds the box for
     // the score still to come.
     const scoreClass = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "zero");
+    const finished = !!game.finished_at;
+    const winners = game.winners || [];
     const lanes = players
       .map((p, i) => {
         const entries = p.entries;
         const draft = this._drafts[p.id] ?? "";
-        const box = `<input class="add" data-player="${esc(p.id)}" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="+" aria-label="Next score for ${esc(p.name)}" value="${esc(draft)}">`;
+        const box = finished
+          ? ""
+          : `<input class="add" data-player="${esc(p.id)}" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="+" aria-label="Next score for ${esc(p.name)}" value="${esc(draft)}">`;
         let lines;
         if (!entries.length) {
           lines = `<div class="line"><div class="l"></div><div class="r">${box}</div></div>`;
@@ -378,30 +416,38 @@ class GamesScorerView extends HTMLElement {
             .map((e, k) => {
               total += e.value;
               const left =
-                k === 0
+                k === 0 && !finished
                   ? `<button class="n first" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(e.id)}" aria-label="Edit ${esc(p.name)}'s first score">${plain(e.value)}</button>`
                   : plain(total);
               const next = entries[k + 1];
-              const right = next
+              const right = next && finished
+                ? `<span class="${scoreClass(next.value)}">${signed(next.value)}</span>`
+                : next
                 ? `<button class="n ${scoreClass(next.value)}" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(next.id)}" aria-label="Edit ${esc(p.name)}'s score">${signed(next.value)}</button>`
                 : box;
               return `<div class="line"><div class="l">${left}</div><div class="r">${right}</div></div>`;
             })
             .join("");
         }
-        return `<div class="lane" style="--pc:${colourFor(i)}">
+        const won = finished && winners.includes(p.id);
+        return `<div class="lane${won ? " won" : ""}" style="--pc:${colourFor(i)}">
           <div class="head"><button class="cell name" data-act="player" data-player="${esc(p.id)}" aria-label="Player ${esc(p.name)}"><span class="chip">${esc(p.name)}</span></button></div>
           <div class="lines">${lines}</div>
-          <div class="foot"><span class="total">${plain(sumOf(p))}</span></div>
+          <div class="foot"><span class="total">${won ? "🏆 " : ""}${plain(sumOf(p))}</span></div>
         </div>`;
       })
       .join("");
     const anyScores = players.some((p) => p.entries.length);
 
     wrap.innerHTML = `
+      ${
+        finished
+          ? `<div class="banner"><div class="big">🏆 ${esc(winnerText(game))}</div><div class="sub">${game.low_wins ? "Lowest score wins" : "Highest score wins"}</div></div>`
+          : ""
+      }
       <div class="lanes" style="--per-row:${this._perRow(players.length)}">${lanes}</div>
       <div class="msg">${esc(this._sheetMsg)}</div>
-      ${anyScores ? "" : `<div class="empty-state">Tap a box under a letter to add that player's score.</div>`}
+      ${anyScores || finished ? "" : `<div class="empty-state">Tap a box under a letter to add that player's score.</div>`}
       <div class="panel">
         <div class="addbar">
           <span class="chip who"></span>
@@ -410,7 +456,12 @@ class GamesScorerView extends HTMLElement {
           <button class="btn pm done" data-act="done" aria-label="Done adding scores">✓</button>
         </div>
         <div class="actions">
-          <button class="btn outline grow" data-act="addplayer">+ Player</button>
+          ${
+            finished
+              ? `<button class="btn outline grow" data-act="undoend">Undo end</button>`
+              : `<button class="btn outline grow" data-act="addplayer">+ Player</button>
+                 <button class="btn outline grow" data-act="end"${anyScores ? "" : " disabled"}>End game</button>`
+          }
           <button class="btn outline grow" data-act="new">New game</button>
           ${pastBtn}
         </div>
@@ -523,6 +574,14 @@ class GamesScorerView extends HTMLElement {
     else if (act === "addplayer") this._openAddPlayer();
     else if (act === "new") this._openNewGame();
     else if (act === "past") this._openPast();
+    else if (act === "end") this._openEndGame();
+    else if (act === "undoend") {
+      el.disabled = true;
+      this._call("undo_end_game").catch((err) => {
+        el.disabled = false;
+        this._flashSheet(err.message);
+      });
+    }
     else if (act === "addscore" && this._barPid) this._addScore(this._barPid);
     else if (act === "done") {
       const input = this._barPid && this._addInput(this._barPid);
@@ -779,7 +838,7 @@ class GamesScorerView extends HTMLElement {
     const names = game.players.map((p) => p.name);
     const joined = names.every((n) => n.length === 1) ? names.join("") : names.join(" ");
     const keepNote = game.players.some((p) => p.entries.length)
-      ? "This game moves to Past games."
+      ? "This game is saved to Past games, where you can load it again."
       : "This game has no scores, so it won't be kept.";
     this._openDialog(
       `<h2>New game</h2>
@@ -805,6 +864,51 @@ class GamesScorerView extends HTMLElement {
     );
   }
 
+  _openEndGame() {
+    const game = this._state.current;
+    let low = !!game.low_wins;
+    this._openDialog(
+      `<h2>End the game?</h2>
+       <p>This names the winner and stops scoring. You can undo it.</p>
+       <div class="seg" role="radiogroup" aria-label="Who wins">
+         <button class="btn" data-low="0" role="radio">Highest wins</button>
+         <button class="btn" data-low="1" role="radio">Lowest wins</button>
+       </div>
+       <div class="preview"></div>
+       <div class="msg"></div>
+       <div class="row">
+         <button class="btn grow" data-x="cancel">Cancel</button>
+         <button class="btn primary grow" data-x="ok">End game</button>
+       </div>`,
+      (dlg) => {
+        const totals = game.players.map((p) => sumOf(p));
+        const update = () => {
+          dlg.querySelectorAll("[data-low]").forEach((b) => {
+            const on = (b.dataset.low === "1") === low;
+            b.classList.toggle("on", on);
+            b.setAttribute("aria-checked", on ? "true" : "false");
+          });
+          const best = low ? Math.min(...totals) : Math.max(...totals);
+          const preview = {
+            ...game,
+            winners: game.players.filter((p, i) => totals[i] === best).map((p) => p.id),
+          };
+          dlg.querySelector(".preview").textContent = `🏆 ${winnerText(preview)}`;
+        };
+        dlg.querySelectorAll("[data-low]").forEach((b) => {
+          b.onclick = () => {
+            low = b.dataset.low === "1";
+            update();
+          };
+        });
+        dlg.querySelector('[data-x="cancel"]').onclick = () => this._closeDialog();
+        dlg.querySelector('[data-x="ok"]').onclick = () =>
+          this._submit(dlg, () => this._call("end_game", { low_wins: low }));
+        update();
+      }
+    );
+  }
+
   _openPast() {
     const render = () => {
       const past = this._state.past;
@@ -814,13 +918,8 @@ class GamesScorerView extends HTMLElement {
       }
       const items = past
         .map((g) => {
-          const when = new Date(g.ended || g.created).toLocaleString(undefined, {
-            weekday: "short",
-            day: "numeric",
-            month: "short",
-            hour: "numeric",
-            minute: "2-digit",
-          });
+          const when = gameDate(g);
+          const result = g.finished_at ? `🏆 ${esc(winnerText(g))}` : "Not finished";
           const scores = g.players
             .map(
               (p, i) =>
@@ -830,19 +929,28 @@ class GamesScorerView extends HTMLElement {
           return `<div class="past-item">
             <div class="info">
               <div class="scores">${scores}</div>
+              <div class="result">${result}</div>
               <div class="when">${esc(when)}</div>
             </div>
-            <button class="btn ghost" data-del="${esc(g.id)}">Delete</button>
+            <div class="past-btns">
+              <button class="btn outline" data-load="${esc(g.id)}">Load</button>
+              <button class="btn ghost" data-del="${esc(g.id)}">Delete</button>
+            </div>
           </div>`;
         })
         .join("");
       const dlg = this._dialog();
       dlg.querySelector(".dlg").innerHTML = `
         <h2>Past games</h2>
+        <p>Loading a game puts the one you're on into Past games, so nothing is lost.</p>
         <div class="past">${items}</div>
         <div class="msg"></div>
         <div class="row"><button class="btn grow" data-x="close">Close</button></div>`;
       dlg.querySelector('[data-x="close"]').onclick = () => this._closeDialog();
+      dlg.querySelectorAll("[data-load]").forEach((b) => {
+        b.onclick = () =>
+          this._submit(dlg, () => this._call("load_game", { game_id: b.dataset.load }));
+      });
       dlg.querySelectorAll("[data-del]").forEach((b) => {
         b.onclick = async () => {
           if (!b.classList.contains("danger")) {

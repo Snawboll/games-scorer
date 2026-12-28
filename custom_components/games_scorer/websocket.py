@@ -41,6 +41,9 @@ def async_register(hass: HomeAssistant) -> None:
         ws_set_score,
         ws_delete_score,
         ws_delete_past_game,
+        ws_load_game,
+        ws_end_game,
+        ws_undo_end_game,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -175,3 +178,28 @@ def ws_delete_score(hass, connection, msg) -> None:
 @callback
 def ws_delete_past_game(hass, connection, msg) -> None:
     _run(hass, connection, msg, lambda s: s.delete_past_game(msg["game_id"]))
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/load_game", vol.Required("game_id"): str}
+)
+@callback
+def ws_load_game(hass, connection, msg) -> None:
+    _run(hass, connection, msg, lambda s: s.load_game(msg["game_id"]))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/end_game",
+        vol.Optional("low_wins", default=False): bool,
+    }
+)
+@callback
+def ws_end_game(hass, connection, msg) -> None:
+    _run(hass, connection, msg, lambda s: s.end_game(msg["low_wins"]) and None)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/undo_end_game"})
+@callback
+def ws_undo_end_game(hass, connection, msg) -> None:
+    _run(hass, connection, msg, lambda s: s.undo_end_game())

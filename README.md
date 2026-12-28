@@ -11,7 +11,11 @@ A very simple score sheet for card games in Home Assistant.
 - Tap a player's letter to rename or remove them, or **+ Player** to add one.
 - The controls stay at the bottom of the screen, and players drop onto a
   second row when there isn't room for them side by side.
-- **New game** keeps the old game under **Past games**.
+- **End game** asks you to confirm and whether the highest or lowest score
+  wins, then names the winner (ties share it). **Undo end** reopens the game.
+- Games are saved automatically. **New game** keeps the old game under
+  **Past games**, and **Load** there brings a past game back (the game you
+  were on is saved first).
 
 Scores are whole numbers and can be negative (use the **±** button on a phone
 keyboard without a minus key). Everything is stored in Home Assistant, so it
