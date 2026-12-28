@@ -45,99 +45,169 @@ const signed = (n) => (n < 0 ? `\u2212${-n}` : `+${n}`);
 
 const plain = (n) => (n < 0 ? `\u2212${-n}` : `${n}`);
 
+const PALETTE = [
+  "var(--blue-color, #2196f3)",
+  "var(--deep-orange-color, #ff5722)",
+  "var(--purple-color, #9c27b0)",
+  "var(--teal-color, #009688)",
+  "var(--pink-color, #e91e63)",
+  "var(--indigo-color, #3f51b5)",
+  "var(--brown-color, #795548)",
+  "var(--cyan-color, #00acc1)",
+  "var(--deep-purple-color, #673ab7)",
+  "var(--blue-grey-color, #607d8b)",
+];
+
+const colourFor = (index) => PALETTE[index % PALETTE.length];
+
 const STYLES = `
-  :host { display: block; }
+  :host {
+    display: block;
+    --gs-card: var(--card-background-color, var(--ha-card-background, #fff));
+    --gs-text: var(--primary-text-color, #212121);
+    --gs-muted: var(--secondary-text-color, #727272);
+    --gs-line: var(--divider-color, rgba(0,0,0,.12));
+    --gs-plus: var(--success-color, #2e9d4f);
+    --gs-minus: var(--error-color, #db4437);
+  }
   * { box-sizing: border-box; }
-  .wrap { padding: 8px 8px 12px; }
-  .scroll { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
-  th, td { text-align: center; padding: 0; border-bottom: 1px solid var(--divider-color, #ddd); }
-  col.add { width: 3.2em; }
-  thead th {
-    position: sticky; top: 0; z-index: 1;
-    background: var(--card-background-color, var(--ha-card-background, #fff));
-    border-bottom: 2px solid var(--divider-color, #ddd);
+  .wrap { padding: 10px 8px 14px; }
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { border-collapse: separate; border-spacing: 5px 0; width: 100%; table-layout: fixed; }
+  th, td { text-align: center; padding: 0; }
+  col.add { width: 2.8em; }
+
+  /* Each player's column is a softly tinted lane in their colour. */
+  .lane { background: transparent; background: color-mix(in srgb, var(--pc) 8%, transparent); }
+  thead th { position: sticky; top: 0; z-index: 2; background: var(--gs-card); }
+  thead th.lane-head { padding: 0; }
+  thead th .head {
+    display: block; padding: 8px 0 6px; border-radius: 16px 16px 0 0;
+    background: color-mix(in srgb, var(--pc) 8%, var(--gs-card));
+    border-bottom: 2px solid var(--pc);
   }
-  tfoot td {
-    position: sticky; bottom: 0; z-index: 1;
-    background: var(--card-background-color, var(--ha-card-background, #fff));
-    border-top: 2px solid var(--divider-color, #ddd); border-bottom: none;
-    font-weight: 700; font-size: 1.25em; padding: 10px 2px;
-  }
-  .rn { color: var(--secondary-text-color); font-size: 0.85em; }
   button.cell {
     all: unset; display: block; width: 100%; min-height: 48px; line-height: 48px;
-    cursor: pointer; font-size: 1.15em; color: var(--primary-text-color);
+    cursor: pointer; font-size: 1.15em; color: var(--gs-text);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     -webkit-tap-highlight-color: transparent;
   }
-  button.cell:active, button.cell:focus-visible { background: var(--secondary-background-color, rgba(0,0,0,.06)); }
-  button.cell.name { font-weight: 700; font-size: 1.3em; color: var(--primary-color); }
-  button.cell.empty { color: var(--secondary-text-color); }
-  button.cell.addp { color: var(--primary-color); font-size: 1.6em; }
-  td.col { vertical-align: top; border-left: 1px solid var(--divider-color, #ddd); }
-  td.col:first-child { border-left: none; }
-  .line { display: flex; align-items: stretch; min-height: 48px; }
-  .line .l, .line .r { flex: 1 1 50%; min-width: 0; display: flex; align-items: center; justify-content: center; }
-  .line .l { font-size: 1.2em; font-weight: 600; color: var(--primary-text-color); }
-  .line .r { font-size: 1em; color: var(--secondary-text-color); }
+  button.cell.name { line-height: normal; display: flex; justify-content: center; align-items: center; }
+  .chip {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 42px; height: 42px; padding: 0 10px; border-radius: 21px;
+    background: var(--pc); color: #fff; font-weight: 700; font-size: 1.25em; letter-spacing: .02em;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--pc) 40%, transparent);
+  }
+  button.cell.name:active .chip { transform: scale(.95); }
+  button.cell.addp {
+    color: var(--primary-color); font-size: 1.6em; border-radius: 50%;
+    width: 42px; min-height: 42px; line-height: 42px; margin: 8px auto 0; text-align: center;
+    border: 2px dashed color-mix(in srgb, var(--primary-color) 50%, transparent);
+  }
+
+  td.col { vertical-align: top; padding: 2px 0 6px; }
+  .line { display: flex; align-items: stretch; min-height: 46px; }
+  .line + .line { border-top: 1px solid color-mix(in srgb, var(--pc) 18%, transparent); }
+  .line .l, .line .r { flex: 1 1 50%; min-width: 0; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+  .line .l { font-size: 1.05em; font-weight: 500; color: var(--gs-muted); font-variant-numeric: tabular-nums; }
+  .line .r { font-size: 1.15em; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .line .first { color: var(--gs-text); font-weight: 700; font-size: 1.15em; }
+  .pos { color: var(--gs-plus); }
+  .neg { color: var(--gs-minus); }
+  .zero { color: var(--gs-muted); }
   .line button.n {
-    all: unset; width: 100%; height: 100%; min-height: 48px; text-align: center; cursor: pointer;
-    -webkit-tap-highlight-color: transparent; border-radius: 6px;
+    all: unset; width: 100%; height: 100%; min-height: 46px; text-align: center; cursor: pointer;
+    -webkit-tap-highlight-color: transparent; border-radius: 8px;
   }
-  .line button.n:active, .line button.n:focus-visible { background: var(--secondary-background-color, rgba(0,0,0,.06)); }
+  .line button.n:active, .line button.n:focus-visible { background: color-mix(in srgb, var(--pc) 18%, transparent); }
   input.add {
-    width: 100%; min-width: 0; height: 40px; margin: 4px 2px; text-align: center; font: inherit; font-size: 1.05em;
-    border-radius: 8px; border: 1px solid var(--divider-color, #ccc);
-    background: var(--secondary-background-color, #f5f5f5); color: var(--primary-text-color);
-    padding: 0 2px;
+    width: calc(100% - 6px); min-width: 0; height: 38px; margin: 4px 3px; text-align: center;
+    font: inherit; font-size: 1.05em; font-weight: 700; padding: 0 2px;
+    border-radius: 10px; border: 2px dashed color-mix(in srgb, var(--pc) 55%, transparent);
+    background: var(--gs-card); color: var(--gs-text);
+    transition: border-color .15s, box-shadow .15s;
   }
-  input.add:focus { outline: 2px solid var(--primary-color); outline-offset: 0; }
-  input.add::placeholder { color: var(--secondary-text-color); opacity: .8; }
-  .addbar { display: none; gap: 8px; align-items: center; margin-top: 10px; }
+  input.add:focus { outline: none; border-style: solid; border-color: var(--pc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc) 25%, transparent); }
+  input.add::placeholder { color: var(--pc); opacity: .9; font-weight: 700; }
+
+  tfoot td { position: sticky; bottom: 0; z-index: 2; background: var(--gs-card); padding: 0; }
+  tfoot td .foot {
+    display: block; padding: 8px 2px 10px; border-radius: 0 0 16px 16px;
+    background: color-mix(in srgb, var(--pc) 8%, var(--gs-card));
+    border-top: 2px solid var(--pc);
+  }
+  .total {
+    display: inline-block; min-width: 2.4em; padding: 4px 10px; border-radius: 14px;
+    background: color-mix(in srgb, var(--pc) 18%, transparent); color: var(--gs-text);
+    font-weight: 800; font-size: 1.3em; font-variant-numeric: tabular-nums;
+  }
+  tfoot td.blank, thead th.blank { background: var(--gs-card); }
+
+  /* Narrow phones with lots of players. */
+  table.many .chip { min-width: 34px; height: 34px; font-size: 1.05em; padding: 0 7px; }
+  table.many .line .l { font-size: .92em; }
+  table.many .line .r, table.many .line .first { font-size: 1em; }
+  table.many .total { font-size: 1.1em; padding: 3px 6px; min-width: 2em; }
+  table.many input.add { font-size: .95em; }
+  table.many { border-spacing: 3px 0; }
+
+  .addbar {
+    display: none; gap: 8px; align-items: center; margin-top: 12px; padding: 6px;
+    border-radius: 28px; background: color-mix(in srgb, var(--pc, var(--primary-color)) 10%, var(--gs-card));
+  }
   .addbar.show { display: flex; }
-  .addbar .who { font-weight: 700; font-size: 1.15em; color: var(--primary-color); min-width: 2em; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 6em; }
-  .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .addbar .chip { flex: none; }
+  .addbar .btn.add { background: var(--pc, var(--primary-color)); color: #fff; }
+  .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
   .btn {
-    font: inherit; border: none; border-radius: 10px; min-height: 48px; padding: 0 16px;
+    font: inherit; border: none; border-radius: 24px; min-height: 48px; padding: 0 18px;
     cursor: pointer; background: var(--secondary-background-color, #eee);
-    color: var(--primary-text-color); font-size: 1em;
-    -webkit-tap-highlight-color: transparent;
+    color: var(--gs-text); font-size: 1em; font-weight: 500;
+    -webkit-tap-highlight-color: transparent; transition: filter .15s, transform .05s;
   }
+  .btn:active { transform: scale(.98); filter: brightness(.95); }
   .btn.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); flex: 1 1 100%; font-size: 1.1em; font-weight: 600; }
   .btn.grow { flex: 1 1 0; }
-  .btn.danger { background: var(--error-color, #db4437); color: #fff; }
+  .btn.outline { background: none; border: 2px solid color-mix(in srgb, var(--primary-color) 45%, transparent); color: var(--primary-color); }
+  .btn.danger { background: var(--gs-minus); color: #fff; }
   .btn.ghost { background: none; color: var(--primary-color); }
   .btn:disabled { opacity: .5; cursor: default; }
-  .empty-state { padding: 16px 8px; text-align: center; color: var(--secondary-text-color); }
-  .msg { color: var(--error-color, #db4437); margin-top: 8px; min-height: 1.2em; }
+  .empty-state { padding: 18px 8px; text-align: center; color: var(--gs-muted); }
+  .welcome { padding: 28px 12px 12px; text-align: center; }
+  .welcome .big { font-size: 2.6em; line-height: 1; }
+  .welcome p { color: var(--gs-muted); margin: 10px 0 0; }
+  .msg { color: var(--gs-minus); margin-top: 8px; min-height: 1.2em; text-align: center; }
   .wrap > .msg:empty { display: none; }
 
   dialog {
-    border: none; border-radius: 16px; padding: 0; width: min(440px, 94vw);
-    background: var(--card-background-color, var(--ha-card-background, #fff));
-    color: var(--primary-text-color);
-    box-shadow: 0 8px 32px rgba(0,0,0,.35);
+    border: none; border-radius: 20px; padding: 0; width: min(440px, 94vw);
+    background: var(--gs-card); color: var(--gs-text);
+    box-shadow: 0 12px 40px rgba(0,0,0,.35);
   }
-  dialog::backdrop { background: rgba(0,0,0,.45); }
-  .dlg { padding: 18px; }
-  .dlg h2 { margin: 0 0 4px; font-size: 1.25em; }
-  .dlg p { margin: 4px 0 12px; color: var(--secondary-text-color); }
-  .field { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+  dialog::backdrop { background: rgba(0,0,0,.5); }
+  .dlg { padding: 20px; }
+  .dlg h2 { margin: 0 0 6px; font-size: 1.25em; }
+  .dlg p { margin: 4px 0 12px; color: var(--gs-muted); }
+  .field { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
   .field label { min-width: 3.5em; font-weight: 700; font-size: 1.15em; color: var(--primary-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 6em; }
   .field input {
-    flex: 1; min-width: 0; font: inherit; font-size: 1.3em; min-height: 52px; padding: 0 12px;
-    border-radius: 10px; border: 1px solid var(--divider-color, #ccc);
-    background: var(--secondary-background-color, #f5f5f5); color: var(--primary-text-color);
+    flex: 1; min-width: 0; font: inherit; font-size: 1.3em; min-height: 52px; padding: 0 14px;
+    border-radius: 14px; border: 1px solid var(--gs-line);
+    background: var(--secondary-background-color, #f5f5f5); color: var(--gs-text);
   }
   .field input:focus { outline: 2px solid var(--primary-color); outline-offset: 0; }
-  .pm { min-width: 52px; font-size: 1.3em; }
+  .pm { min-width: 52px; font-size: 1.3em; padding: 0; }
   .row { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
   .past { max-height: 60vh; overflow-y: auto; margin: 8px -4px; }
-  .past-item { padding: 10px 4px; border-bottom: 1px solid var(--divider-color, #ddd); display: flex; gap: 8px; align-items: center; }
+  .past-item { padding: 12px 4px; border-bottom: 1px solid var(--gs-line); display: flex; gap: 8px; align-items: center; }
+  .past-item:last-child { border-bottom: none; }
   .past-item .info { flex: 1; min-width: 0; }
-  .past-item .when { color: var(--secondary-text-color); font-size: .85em; }
-  .past-item .scores { font-size: 1.05em; }
+  .past-item .when { color: var(--gs-muted); font-size: .85em; margin-top: 2px; }
+  .past-item .scores { font-size: 1.05em; display: flex; flex-wrap: wrap; gap: 6px; }
+  .past-item .ps { display: inline-flex; align-items: center; gap: 4px; }
+  .past-item .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pc); display: inline-block; }
 `;
 
 class GamesScorerView extends HTMLElement {
@@ -279,7 +349,7 @@ class GamesScorerView extends HTMLElement {
 
     if (!players.length) {
       wrap.innerHTML = `
-        <div class="empty-state">Type a letter for each player to start.</div>
+        <div class="welcome"><div class="big">🃏</div><p>Type a letter for each player to start.</p></div>
         <div class="actions">
           <button class="btn primary" data-act="setup">Add players</button>
           ${pastBtn}
@@ -294,59 +364,66 @@ class GamesScorerView extends HTMLElement {
     const cols = players.map(() => "<col>").join("");
     const head = players
       .map(
-        (p) =>
-          `<th><button class="cell name" data-act="player" data-player="${esc(p.id)}" aria-label="Player ${esc(p.name)}">${esc(p.name)}</button></th>`
+        (p, i) =>
+          `<th class="lane-head" style="--pc:${colourFor(i)}"><span class="head"><button class="cell name" data-act="player" data-player="${esc(p.id)}" aria-label="Player ${esc(p.name)}"><span class="chip">${esc(p.name)}</span></button></span></th>`
       )
       .join("");
 
     // Each column reads like a paper score sheet: the running total on the
     // left and the next score on the right; the last line holds the box for
     // the score still to come.
+    const scoreClass = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "zero");
     const columns = players
-      .map((p) => {
+      .map((p, i) => {
+        const pc = `--pc:${colourFor(i)}`;
         const entries = p.entries;
         const draft = this._drafts[p.id] ?? "";
         const box = `<input class="add" data-player="${esc(p.id)}" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="+" aria-label="Next score for ${esc(p.name)}" value="${esc(draft)}">`;
         if (!entries.length) {
-          return `<td class="col"><div class="line"><div class="l"></div><div class="r">${box}</div></div></td>`;
+          return `<td class="col lane" style="${pc}"><div class="line"><div class="l"></div><div class="r">${box}</div></div></td>`;
         }
         let total = 0;
         const lines = entries.map((e, k) => {
           total += e.value;
           const left =
             k === 0
-              ? `<button class="n" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(e.id)}" aria-label="Edit ${esc(p.name)}'s first score">${plain(e.value)}</button>`
+              ? `<button class="n first" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(e.id)}" aria-label="Edit ${esc(p.name)}'s first score">${plain(e.value)}</button>`
               : plain(total);
           const next = entries[k + 1];
           const right = next
-            ? `<button class="n" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(next.id)}" aria-label="Edit ${esc(p.name)}'s score">${signed(next.value)}</button>`
+            ? `<button class="n ${scoreClass(next.value)}" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(next.id)}" aria-label="Edit ${esc(p.name)}'s score">${signed(next.value)}</button>`
             : box;
           return `<div class="line"><div class="l">${left}</div><div class="r">${right}</div></div>`;
         });
-        return `<td class="col">${lines.join("")}</td>`;
+        return `<td class="col lane" style="${pc}">${lines.join("")}</td>`;
       })
       .join("");
-    const foot = players.map((p) => `<td>${plain(sumOf(p))}</td>`).join("");
+    const foot = players
+      .map(
+        (p, i) =>
+          `<td style="--pc:${colourFor(i)}"><span class="foot"><span class="total">${plain(sumOf(p))}</span></span></td>`
+      )
+      .join("");
     const anyScores = players.some((p) => p.entries.length);
 
     wrap.innerHTML = `
       <div class="scroll">
-        <table>
+        <table class="${players.length >= 5 ? "many" : ""}" style="min-width:${players.length * 48 + 48}px">
           <colgroup>${cols}<col class="add"></colgroup>
-          <thead><tr>${head}<th><button class="cell addp" data-act="addplayer" aria-label="Add player">+</button></th></tr></thead>
+          <thead><tr>${head}<th class="blank"><button class="cell addp" data-act="addplayer" aria-label="Add player">+</button></th></tr></thead>
           <tbody><tr>${columns}<td></td></tr></tbody>
-          ${anyScores ? `<tfoot><tr>${foot}<td></td></tr></tfoot>` : ""}
+          <tfoot><tr>${foot}<td class="blank"></td></tr></tfoot>
         </table>
       </div>
       <div class="addbar">
-        <div class="who"></div>
+        <span class="chip who"></span>
         <button class="btn pm" data-act="negate" aria-label="Make negative or positive">±</button>
-        <button class="btn primary grow" data-act="addscore">Add score</button>
+        <button class="btn add grow" data-act="addscore">Add score</button>
       </div>
       <div class="msg">${esc(this._sheetMsg)}</div>
       ${anyScores ? "" : `<div class="empty-state">Tap a box under a letter to add that player's score.</div>`}
       <div class="actions">
-        <button class="btn grow" data-act="new">New game</button>
+        <button class="btn outline grow" data-act="new">New game</button>
         ${pastBtn}
       </div>`;
 
@@ -376,7 +453,11 @@ class GamesScorerView extends HTMLElement {
     if (!bar) return;
     const player = pid && this._player(pid);
     bar.classList.toggle("show", !!player);
-    if (player) bar.querySelector(".who").textContent = player.name;
+    if (player) {
+      const idx = this._state.current.players.indexOf(player);
+      bar.style.setProperty("--pc", colourFor(idx));
+      bar.querySelector(".who").textContent = player.name;
+    }
   }
 
   _flashSheet(text) {
@@ -720,8 +801,11 @@ class GamesScorerView extends HTMLElement {
             minute: "2-digit",
           });
           const scores = g.players
-            .map((p) => `<b>${esc(p.name)}</b> ${plain(sumOf(p))}`)
-            .join(" · ");
+            .map(
+              (p, i) =>
+                `<span class="ps" style="--pc:${colourFor(i)}"><span class="dot"></span><b>${esc(p.name)}</b> ${plain(sumOf(p))}</span>`
+            )
+            .join("");
           return `<div class="past-item">
             <div class="info">
               <div class="scores">${scores}</div>
