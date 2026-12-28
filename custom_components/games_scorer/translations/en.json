@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Games Scorer",
+        "description": "Adds a Scores page to the sidebar and a Games Scorer card for dashboards."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Games Scorer is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Games Scorer",
+        "data": {
+          "show_panel": "Show Scores in the sidebar"
+        }
+      }
+    }
+  }
+}
