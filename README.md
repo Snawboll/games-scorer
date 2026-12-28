@@ -2,7 +2,8 @@
 
 A very simple score sheet for card games in Home Assistant.
 
-- Type a letter (or short name) for each player across the top.
+- Pick who's playing: tap players from past games, or add a new one by
+  name or letter.
 - Add scores one at a time as each player takes their turn, like a Scrabble
   score sheet: each line shows the running total on the left and the next
   score on the right. Players can have different numbers of scores.

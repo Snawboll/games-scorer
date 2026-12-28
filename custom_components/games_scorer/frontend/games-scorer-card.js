@@ -31,14 +31,6 @@ const parseScore = (text) => {
   return { ok: true, value };
 };
 
-/** Split "E K B", "E,K,B" or "EKB" into player names. */
-const parsePlayers = (text) => {
-  const t = String(text ?? "").trim();
-  if (!t) return [];
-  const parts = /[\s,]/.test(t) ? t.split(/[\s,]+/) : Array.from(t);
-  return parts.map((p) => p.trim()).filter(Boolean).map((p) => p.slice(0, MAX_NAME));
-};
-
 const sumOf = (player) => player.entries.reduce((t, e) => t + e.value, 0);
 
 const signed = (n) => (n < 0 ? `\u2212${-n}` : `+${n}`);
@@ -223,6 +215,19 @@ const STYLES = `
   .past-item .result { margin-top: 4px; font-size: .95em; }
   .past-btns { display: flex; flex-direction: column; gap: 4px; flex: none; }
   .past-btns .btn { min-height: 40px; padding: 0 14px; }
+  .label { font-size: .85em; font-weight: 600; color: var(--gs-muted); margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+  .chosen, .known { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chosen { min-height: 44px; align-items: center; }
+  .hint { color: var(--gs-muted); font-size: .95em; }
+  .pick {
+    font: inherit; font-size: 1em; font-weight: 600; min-height: 40px; padding: 0 14px; border-radius: 20px;
+    border: 1px solid var(--gs-line); background: none; color: var(--gs-text); cursor: pointer;
+    -webkit-tap-highlight-color: transparent; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .pick.on { background: var(--pc); border-color: var(--pc); color: #fff; }
+  .pick.on .x { opacity: .8; font-size: .85em; margin-left: 2px; }
+  .pick.picked { background: var(--secondary-background-color, rgba(0,0,0,.06)); color: var(--gs-muted); }
+  .field .btn { min-height: 52px; }
   .seg { display: flex; gap: 6px; margin: 10px 0; }
   .seg .btn { flex: 1; border: 1px solid var(--gs-line); background: none; }
   .seg .btn.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
@@ -380,7 +385,7 @@ class GamesScorerView extends HTMLElement {
 
     if (!players.length) {
       wrap.innerHTML = `
-        <div class="welcome"><div class="big">🃏</div><p>Type a letter for each player to start.</p></div>
+        <div class="welcome"><div class="big">🃏</div><p>Pick who's playing to start.</p></div>
         <div class="panel">
           <div class="actions">
             <button class="btn primary" data-act="setup">Add players</button>
@@ -568,7 +573,7 @@ class GamesScorerView extends HTMLElement {
     const el = ev.target.closest("[data-act]");
     if (!el) return;
     const act = el.dataset.act;
-    if (act === "setup") this._openSetup();
+    if (act === "setup") this._openNewGame();
     else if (act === "entry") this._openEditScore(el.dataset.player, el.dataset.entry);
     else if (act === "player") this._openPlayer(el.dataset.player);
     else if (act === "addplayer") this._openAddPlayer();
@@ -691,32 +696,6 @@ class GamesScorerView extends HTMLElement {
 
   // ---------- dialogs ----------
 
-  _openSetup() {
-    this._openDialog(
-      `<h2>Players</h2>
-       <p>Type a letter for each player, like EKB. Use spaces for longer names.</p>
-       <div class="field"><input id="names" type="text" autocomplete="off" autocapitalize="characters" enterkeyhint="done"></div>
-       <div class="msg"></div>
-       <div class="row">
-         <button class="btn grow" data-x="cancel">Cancel</button>
-         <button class="btn primary grow" data-x="ok">Start</button>
-       </div>`,
-      (dlg) => {
-        const input = dlg.querySelector("#names");
-        const go = () => {
-          const names = parsePlayers(input.value);
-          if (!names.length) return this._setMsg(dlg, "Type at least one letter.");
-          if (names.length > 12) return this._setMsg(dlg, "Up to 12 players.");
-          this._submit(dlg, () => this._call("new_game", { players: names }));
-        };
-        dlg.querySelector('[data-x="cancel"]').onclick = () => this._closeDialog();
-        dlg.querySelector('[data-x="ok"]').onclick = go;
-        input.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), go()));
-        input.focus();
-      }
-    );
-  }
-
   _openEditScore(playerId, entryId) {
     const player = this._player(playerId);
     if (!player) return;
@@ -772,7 +751,7 @@ class GamesScorerView extends HTMLElement {
     const hasScores = player.entries.length > 0;
     this._openDialog(
       `<h2>Player</h2>
-       <div class="field"><input id="name" type="text" maxlength="${MAX_NAME}" autocomplete="off" autocapitalize="characters" enterkeyhint="done" value="${esc(player.name)}"></div>
+       <div class="field"><input id="name" type="text" maxlength="${MAX_NAME}" autocomplete="off" autocapitalize="words" enterkeyhint="done" value="${esc(player.name)}"></div>
        <div class="msg"></div>
        <div class="row">
          <button class="btn grow" data-x="cancel">Cancel</button>
@@ -812,7 +791,7 @@ class GamesScorerView extends HTMLElement {
   _openAddPlayer() {
     this._openDialog(
       `<h2>Add player</h2>
-       <div class="field"><input id="name" type="text" maxlength="${MAX_NAME}" autocomplete="off" autocapitalize="characters" enterkeyhint="done"></div>
+       <div class="field"><input id="name" type="text" maxlength="${MAX_NAME}" autocomplete="off" autocapitalize="words" enterkeyhint="done"></div>
        <div class="msg"></div>
        <div class="row">
          <button class="btn grow" data-x="cancel">Cancel</button>
@@ -833,33 +812,121 @@ class GamesScorerView extends HTMLElement {
     );
   }
 
+  /** Names from the current and past games, most recent first, no repeats. */
+  _knownNames() {
+    const seen = new Set();
+    const names = [];
+    const games = [this._state.current, ...this._state.past];
+    for (const g of games) {
+      for (const p of g.players) {
+        const key = p.name.trim().toLowerCase();
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          names.push(p.name.trim());
+        }
+      }
+    }
+    return names;
+  }
+
+  /** Pick who's playing: tap past players, or add a new one by name. */
   _openNewGame() {
     const game = this._state.current;
-    const names = game.players.map((p) => p.name);
-    const joined = names.every((n) => n.length === 1) ? names.join("") : names.join(" ");
-    const keepNote = game.players.some((p) => p.entries.length)
-      ? "This game is saved to Past games, where you can load it again."
-      : "This game has no scores, so it won't be kept.";
+    const hasScores = game.players.some((p) => p.entries.length);
+    const fresh = !game.players.length && !hasScores;
+    const note = fresh
+      ? ""
+      : hasScores
+      ? "The game you're on is saved to Past games, where you can load it again."
+      : "The game you're on has no scores, so it won't be kept.";
+    const known = this._knownNames();
+    let chosen = game.players.map((p) => p.name);
+
     this._openDialog(
-      `<h2>New game</h2>
-       <p>${keepNote} Change the players if you like.</p>
-       <div class="field"><input id="names" type="text" autocomplete="off" autocapitalize="characters" enterkeyhint="done" value="${esc(joined)}"></div>
+      `<h2>${fresh ? "Who's playing?" : "New game"}</h2>
+       ${note ? `<p>${note}</p>` : ""}
+       <div class="label">Playing, in turn order</div>
+       <div class="chosen"></div>
+       ${
+         known.length
+           ? `<div class="label">Players from past games</div><div class="known"></div>`
+           : ""
+       }
+       <div class="label">Add a new player</div>
+       <div class="field">
+         <input id="name" type="text" maxlength="${MAX_NAME}" autocomplete="off" autocapitalize="words" enterkeyhint="done" placeholder="Name or letter">
+         <button class="btn" data-x="add">Add</button>
+       </div>
        <div class="msg"></div>
        <div class="row">
          <button class="btn grow" data-x="cancel">Cancel</button>
-         <button class="btn primary grow" data-x="ok">Start new game</button>
+         <button class="btn primary grow" data-x="ok">Start game</button>
        </div>`,
       (dlg) => {
-        const input = dlg.querySelector("#names");
-        const go = () => {
-          const list = parsePlayers(input.value);
-          if (!list.length) return this._setMsg(dlg, "Type at least one letter.");
-          if (list.length > 12) return this._setMsg(dlg, "Up to 12 players.");
-          this._submit(dlg, () => this._call("new_game", { players: list }));
+        const input = dlg.querySelector("#name");
+        const start = dlg.querySelector('[data-x="ok"]');
+        const has = (name) => chosen.some((n) => n.toLowerCase() === name.toLowerCase());
+
+        const draw = () => {
+          const box = dlg.querySelector(".chosen");
+          box.innerHTML = chosen.length
+            ? chosen
+                .map(
+                  (n, i) =>
+                    `<button class="pick on" style="--pc:${colourFor(i)}" data-remove="${i}" aria-label="Remove ${esc(n)}">${esc(n)} <span class="x">✕</span></button>`
+                )
+                .join("")
+            : `<div class="hint">Tap a player below, or add a new one.</div>`;
+          box.querySelectorAll("[data-remove]").forEach((b) => {
+            b.onclick = () => {
+              chosen.splice(Number(b.dataset.remove), 1);
+              draw();
+            };
+          });
+          const knownBox = dlg.querySelector(".known");
+          if (knownBox) {
+            knownBox.innerHTML = known
+              .map(
+                (n) =>
+                  `<button class="pick${has(n) ? " picked" : ""}" data-name="${esc(n)}">${has(n) ? "✓ " : "+ "}${esc(n)}</button>`
+              )
+              .join("");
+            knownBox.querySelectorAll("[data-name]").forEach((b) => {
+              b.onclick = () => {
+                const n = b.dataset.name;
+                if (has(n)) chosen = chosen.filter((c) => c.toLowerCase() !== n.toLowerCase());
+                else if (chosen.length >= 12) return this._setMsg(dlg, "Up to 12 players.");
+                else chosen.push(n);
+                this._setMsg(dlg, "");
+                draw();
+              };
+            });
+          }
+          start.disabled = !chosen.length;
         };
-        input.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), go()));
+
+        const add = () => {
+          const n = input.value.trim();
+          if (!n) return;
+          if (has(n)) return this._setMsg(dlg, `${n} is already playing.`);
+          if (chosen.length >= 12) return this._setMsg(dlg, "Up to 12 players.");
+          chosen.push(n);
+          input.value = "";
+          this._setMsg(dlg, "");
+          draw();
+          input.focus();
+        };
+
+        input.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), add()));
+        dlg.querySelector('[data-x="add"]').onclick = add;
         dlg.querySelector('[data-x="cancel"]').onclick = () => this._closeDialog();
-        dlg.querySelector('[data-x="ok"]').onclick = go;
+        start.onclick = () => {
+          if (input.value.trim()) add();
+          if (!chosen.length) return;
+          this._submit(dlg, () => this._call("new_game", { players: chosen }));
+        };
+        draw();
+        if (!known.length) input.focus();
       }
     );
   }
