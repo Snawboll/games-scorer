@@ -7,7 +7,8 @@ A very simple score sheet for card games in Home Assistant.
 - Add scores one at a time as each player takes their turn, like a Scrabble
   score sheet: each line shows the running total on the left and the next
   score on the right. Players can have different numbers of scores.
-- After a score is added, the next player's box is ready.
+- Tap out of a box to save the score, or press the keyboard's arrow (or the
+  small arrow on the box) to save it and move to the next player.
 - Tap any score to change or delete it; the totals below it update.
 - Tap a player's letter to rename or remove them, or **+ Player** to add one.
 - The controls stay at the bottom of the screen, and players drop onto a
@@ -18,8 +19,8 @@ A very simple score sheet for card games in Home Assistant.
   **Past games**, and **Load** there brings a past game back (the game you
   were on is saved first).
 
-Scores are whole numbers and can be negative (use the **±** button on a phone
-keyboard without a minus key). Everything is stored in Home Assistant, so it
+Scores are whole numbers and can be negative (type the minus on the
+keyboard). Everything is stored in Home Assistant, so it
 survives restarts and every phone or tablet sees the same game.
 
 ## Install

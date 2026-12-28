@@ -139,6 +139,17 @@ const STYLES = `
     transition: border-color .15s;
   }
   input.add:focus { outline: none; border-color: var(--pc); }
+  input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .box { position: relative; display: block; width: 100%; }
+  .box .go {
+    display: none; position: absolute; right: 0; bottom: -6px; z-index: 1;
+    width: 28px; height: 28px; border-radius: 50%; border: none; padding: 0; cursor: pointer;
+    background: var(--pc); color: #fff; font-size: 16px; line-height: 28px; text-align: center;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .box:focus-within .go { display: block; }
   input.add::placeholder { color: var(--gs-muted); opacity: .7; font-weight: 500; }
   .total {
     display: inline-block; min-width: 2.4em; padding: 4px 10px; border-radius: 14px;
@@ -153,17 +164,6 @@ const STYLES = `
     border-radius: 0 0 var(--ha-card-border-radius, 12px) var(--ha-card-border-radius, 12px);
   }
   :host([fill]) .panel { border-radius: 0; }
-  .panel.adding .actions { display: none; }
-  .panel .actions { margin-top: 0; }
-  .panel .addbar { margin-top: 0; }
-  .addbar {
-    display: none; gap: 8px; align-items: center; margin-top: 12px; padding: 6px;
-    border-radius: 28px; background: var(--secondary-background-color, rgba(0,0,0,.04));
-  }
-  .addbar.show { display: flex; }
-  .addbar .chip { flex: none; }
-  .addbar .btn.add { background: var(--pc, var(--primary-color)); color: #fff; }
-  .addbar .btn.done { background: none; color: var(--gs-muted); }
   .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
   .actions .btn { padding: 0 12px; }
   .btn {
@@ -335,23 +335,36 @@ class GamesScorerView extends HTMLElement {
       wrap.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" && ev.target.matches("input.add")) {
           ev.preventDefault();
-          this._addScore(ev.target.dataset.player);
+          this._addScore(ev.target.dataset.player, true);
         }
       });
       wrap.addEventListener("input", (ev) => {
         if (ev.target.matches("input.add")) this._drafts[ev.target.dataset.player] = ev.target.value;
       });
-      wrap.addEventListener("focusin", (ev) => {
-        if (ev.target.matches("input.add")) this._showBar(ev.target.dataset.player);
-      });
+      // Tapping out of a score box saves what's in it.
       wrap.addEventListener("focusout", (ev) => {
-        const to = ev.relatedTarget;
-        if (!to || !(to.matches && to.matches("input.add"))) this._showBar(null);
+        if (this._rendering || !ev.target.matches("input.add")) return;
+        this._addScore(ev.target.dataset.player, false);
       });
-      // Keep the score box focused (and the phone keyboard up) when a bar button is pressed.
       wrap.addEventListener("pointerdown", (ev) => {
-        if (ev.target.closest(".addbar button")) ev.preventDefault();
+        // The arrow keeps the box focused (and the keyboard up) while it saves.
+        if (ev.target.closest(".go")) ev.preventDefault();
+        // Hold refreshes until the tap finishes, so the button under the
+        // finger isn't replaced before its click lands.
+        this._pointerDown = true;
       });
+      const release = () => {
+        if (!this._pointerDown) return;
+        setTimeout(() => {
+          this._pointerDown = false;
+          if (this._renderPending) {
+            this._renderPending = false;
+            this._render();
+          }
+        }, 60);
+      };
+      window.addEventListener("pointerup", release, true);
+      window.addEventListener("pointercancel", release, true);
       const dlg = root.querySelector("dialog");
       dlg.addEventListener("cancel", (ev) => {
         ev.preventDefault();
@@ -362,7 +375,19 @@ class GamesScorerView extends HTMLElement {
       });
     }
     const wrap = root.querySelector(".wrap");
+    if (this._pointerDown && this._state) {
+      this._renderPending = true;
+      return;
+    }
+    this._rendering = true;
+    try {
+      this._renderSheet(root, wrap);
+    } finally {
+      this._rendering = false;
+    }
+  }
 
+  _renderSheet(root, wrap) {
     // Remember which score box had focus so a refresh doesn't drop the keyboard.
     const active = root.activeElement;
     const focusPid = active && active.matches && active.matches("input.add") ? active.dataset.player : null;
@@ -411,7 +436,7 @@ class GamesScorerView extends HTMLElement {
         const draft = this._drafts[p.id] ?? "";
         const box = finished
           ? ""
-          : `<input class="add" data-player="${esc(p.id)}" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="+" aria-label="Next score for ${esc(p.name)}" value="${esc(draft)}">`;
+          : `<span class="box"><input class="add" data-player="${esc(p.id)}" type="number" step="1" autocomplete="off" enterkeyhint="next" placeholder="+" aria-label="Next score for ${esc(p.name)}" value="${esc(draft)}"><button class="go" data-act="go" data-player="${esc(p.id)}" tabindex="-1" aria-label="Save and go to the next player">→</button></span>`;
         let lines;
         if (!entries.length) {
           lines = `<div class="line"><div class="l"></div><div class="r">${box}</div></div>`;
@@ -454,12 +479,6 @@ class GamesScorerView extends HTMLElement {
       <div class="msg">${esc(this._sheetMsg)}</div>
       ${anyScores || finished ? "" : `<div class="empty-state">Tap a box under a letter to add that player's score.</div>`}
       <div class="panel">
-        <div class="addbar">
-          <span class="chip who"></span>
-          <button class="btn pm" data-act="negate" aria-label="Make negative or positive">±</button>
-          <button class="btn add grow" data-act="addscore">Add score</button>
-          <button class="btn pm done" data-act="done" aria-label="Done adding scores">✓</button>
-        </div>
         <div class="actions">
           ${
             finished
@@ -517,44 +536,30 @@ class GamesScorerView extends HTMLElement {
     );
   }
 
-  _showBar(pid) {
-    this._barPid = pid;
-    const bar = this.shadowRoot.querySelector(".addbar");
-    if (!bar) return;
-    const player = pid && this._player(pid);
-    bar.classList.toggle("show", !!player);
-    const panel = this.shadowRoot.querySelector(".panel");
-    if (panel) panel.classList.toggle("adding", !!player);
-    if (player) {
-      const idx = this._state.current.players.indexOf(player);
-      bar.style.setProperty("--pc", colourFor(idx));
-      bar.querySelector(".who").textContent = player.name;
-    }
-  }
-
   _flashSheet(text) {
     this._sheetMsg = text || "";
     const m = this.shadowRoot.querySelector(".wrap > .msg");
     if (m) m.textContent = this._sheetMsg;
   }
 
-  async _addScore(pid) {
+  /**
+   * Save what's in a player's box. With advance (Enter or the arrow), move
+   * straight on to the next player's box, as play passes to them.
+   */
+  async _addScore(pid, advance) {
     const input = this._addInput(pid);
-    if (!input) return;
+    if (!input || !this._state) return;
     const text = input.value;
     const parsed = parseScore(text);
     if (!parsed.ok) return this._flashSheet("Use a whole number, like 5 or -2.");
-    if (parsed.value === null) return;
+    if (parsed.value === null) {
+      if (advance) this._focusNext(pid);
+      return;
+    }
     this._flashSheet("");
-
-    // Move straight to the next player's box, as play passes to them.
-    const players = this._state.current.players;
-    const idx = players.findIndex((p) => p.id === pid);
-    const next = players[(idx + 1) % players.length];
     input.value = "";
     delete this._drafts[pid];
-    const nextInput = next && this._addInput(next.id);
-    if (nextInput) nextInput.focus({ preventScroll: true });
+    if (advance) this._focusNext(pid);
 
     try {
       await this._call("add_score", { player_id: pid, value: parsed.value });
@@ -567,6 +572,14 @@ class GamesScorerView extends HTMLElement {
       }
       this._flashSheet(err.message);
     }
+  }
+
+  _focusNext(pid) {
+    const players = this._state.current.players;
+    const idx = players.findIndex((p) => p.id === pid);
+    const next = players[(idx + 1) % players.length];
+    const nextInput = next && this._addInput(next.id);
+    if (nextInput) nextInput.focus({ preventScroll: true });
   }
 
   _onSheetClick(ev) {
@@ -587,20 +600,7 @@ class GamesScorerView extends HTMLElement {
         this._flashSheet(err.message);
       });
     }
-    else if (act === "addscore" && this._barPid) this._addScore(this._barPid);
-    else if (act === "done") {
-      const input = this._barPid && this._addInput(this._barPid);
-      if (input) input.blur();
-      this._showBar(null);
-    }
-    else if (act === "negate" && this._barPid) {
-      const input = this._addInput(this._barPid);
-      if (!input) return;
-      const v = input.value.trim();
-      input.value = v.startsWith("-") ? v.slice(1) : `-${v.replace(/^\+/, "")}`;
-      this._drafts[this._barPid] = input.value;
-      input.focus();
-    }
+    else if (act === "go") this._addScore(el.dataset.player, true);
   }
 
   // ---------- dialog plumbing ----------
@@ -674,20 +674,8 @@ class GamesScorerView extends HTMLElement {
   _scoreField(id, label, value) {
     return `<div class="field">
       <label for="${id}">${esc(label)}</label>
-      <input id="${id}" data-score type="text" inputmode="numeric" autocomplete="off" enterkeyhint="next" value="${value === null || value === undefined ? "" : esc(value)}">
-      <button class="btn pm" data-pm="${id}" aria-label="Make negative or positive" tabindex="-1">±</button>
+      <input id="${id}" data-score type="number" step="1" autocomplete="off" enterkeyhint="done" value="${value === null || value === undefined ? "" : esc(value)}">
     </div>`;
-  }
-
-  _wirePlusMinus(dlg) {
-    dlg.querySelectorAll("[data-pm]").forEach((b) =>
-      b.addEventListener("click", () => {
-        const input = dlg.querySelector(`#${b.dataset.pm}`);
-        const v = input.value.trim();
-        input.value = v.startsWith("-") ? v.slice(1) : `-${v.replace(/^\+/, "")}`;
-        input.focus();
-      })
-    );
   }
 
   _player(id) {
@@ -714,7 +702,6 @@ class GamesScorerView extends HTMLElement {
          <button class="btn ghost grow" data-x="delete">Delete this score</button>
        </div>`,
       (dlg) => {
-        this._wirePlusMinus(dlg);
         const input = dlg.querySelector("#v");
         input.setAttribute("enterkeyhint", "done");
         const go = () => {
