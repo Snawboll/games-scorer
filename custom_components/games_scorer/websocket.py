@@ -14,10 +14,8 @@ from .store import ScorerError, ScorerStore
 
 
 
-def _score(value: Any) -> int | None:
-    """Accept a whole number or None (no score). Rejects floats and booleans."""
-    if value is None:
-        return None
+def _score(value: Any) -> int:
+    """Accept a whole number. Rejects floats and booleans."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise vol.Invalid("Score must be a whole number")
     return value
@@ -39,9 +37,9 @@ def async_register(hass: HomeAssistant) -> None:
         ws_add_player,
         ws_rename_player,
         ws_remove_player,
-        ws_add_round,
+        ws_add_score,
         ws_set_score,
-        ws_delete_round,
+        ws_delete_score,
         ws_delete_past_game,
     ):
         websocket_api.async_register_command(hass, handler)
@@ -129,21 +127,22 @@ def ws_remove_player(hass, connection, msg) -> None:
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): f"{DOMAIN}/add_round",
-        vol.Required("scores"): {str: SCORE},
+        vol.Required("type"): f"{DOMAIN}/add_score",
+        vol.Required("player_id"): str,
+        vol.Required("value"): SCORE,
     }
 )
 @callback
-def ws_add_round(hass, connection, msg) -> None:
-    _run(hass, connection, msg, lambda s: s.add_round(msg["scores"]))
+def ws_add_score(hass, connection, msg) -> None:
+    _run(hass, connection, msg, lambda s: s.add_score(msg["player_id"], msg["value"]))
 
 
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/set_score",
-        vol.Required("round_id"): str,
         vol.Required("player_id"): str,
-        vol.Required("score"): SCORE,
+        vol.Required("entry_id"): str,
+        vol.Required("value"): SCORE,
     }
 )
 @callback
@@ -152,16 +151,22 @@ def ws_set_score(hass, connection, msg) -> None:
         hass,
         connection,
         msg,
-        lambda s: s.set_score(msg["round_id"], msg["player_id"], msg["score"]),
+        lambda s: s.set_score(msg["player_id"], msg["entry_id"], msg["value"]),
     )
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/delete_round", vol.Required("round_id"): str}
+    {
+        vol.Required("type"): f"{DOMAIN}/delete_score",
+        vol.Required("player_id"): str,
+        vol.Required("entry_id"): str,
+    }
 )
 @callback
-def ws_delete_round(hass, connection, msg) -> None:
-    _run(hass, connection, msg, lambda s: s.delete_round(msg["round_id"]))
+def ws_delete_score(hass, connection, msg) -> None:
+    _run(
+        hass, connection, msg, lambda s: s.delete_score(msg["player_id"], msg["entry_id"])
+    )
 
 
 @websocket_api.websocket_command(

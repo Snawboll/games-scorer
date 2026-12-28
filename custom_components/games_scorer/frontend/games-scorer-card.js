@@ -7,7 +7,8 @@
  *   <games-scorer-panel>  the sidebar page wrapping the view
  *
  * All data lives in Home Assistant and arrives over the games_scorer/subscribe
- * WebSocket command, so every device shows the same game.
+ * WebSocket command, so every device shows the same game. Scores are added
+ * one at a time per player, like a paper Scrabble score sheet.
  */
 
 const DOMAIN = "games_scorer";
@@ -38,17 +39,11 @@ const parsePlayers = (text) => {
   return parts.map((p) => p.trim()).filter(Boolean).map((p) => p.slice(0, MAX_NAME));
 };
 
-const totalsFor = (game) => {
-  const totals = {};
-  for (const p of game.players) totals[p.id] = 0;
-  for (const r of game.rounds) {
-    for (const p of game.players) {
-      const s = r.scores[p.id];
-      if (typeof s === "number") totals[p.id] += s;
-    }
-  }
-  return totals;
-};
+const sumOf = (player) => player.entries.reduce((t, e) => t + e.value, 0);
+
+const signed = (n) => (n < 0 ? `\u2212${-n}` : `+${n}`);
+
+const plain = (n) => (n < 0 ? `\u2212${-n}` : `${n}`);
 
 const STYLES = `
   :host { display: block; }
@@ -57,7 +52,6 @@ const STYLES = `
   .scroll { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; table-layout: fixed; }
   th, td { text-align: center; padding: 0; border-bottom: 1px solid var(--divider-color, #ddd); }
-  col.num { width: 2.4em; }
   col.add { width: 3.2em; }
   thead th {
     position: sticky; top: 0; z-index: 1;
@@ -81,6 +75,28 @@ const STYLES = `
   button.cell.name { font-weight: 700; font-size: 1.3em; color: var(--primary-color); }
   button.cell.empty { color: var(--secondary-text-color); }
   button.cell.addp { color: var(--primary-color); font-size: 1.6em; }
+  td.col { vertical-align: top; border-left: 1px solid var(--divider-color, #ddd); }
+  td.col:first-child { border-left: none; }
+  .line { display: flex; align-items: stretch; min-height: 48px; }
+  .line .l, .line .r { flex: 1 1 50%; min-width: 0; display: flex; align-items: center; justify-content: center; }
+  .line .l { font-size: 1.2em; font-weight: 600; color: var(--primary-text-color); }
+  .line .r { font-size: 1em; color: var(--secondary-text-color); }
+  .line button.n {
+    all: unset; width: 100%; height: 100%; min-height: 48px; text-align: center; cursor: pointer;
+    -webkit-tap-highlight-color: transparent; border-radius: 6px;
+  }
+  .line button.n:active, .line button.n:focus-visible { background: var(--secondary-background-color, rgba(0,0,0,.06)); }
+  input.add {
+    width: 100%; min-width: 0; height: 40px; margin: 4px 2px; text-align: center; font: inherit; font-size: 1.05em;
+    border-radius: 8px; border: 1px solid var(--divider-color, #ccc);
+    background: var(--secondary-background-color, #f5f5f5); color: var(--primary-text-color);
+    padding: 0 2px;
+  }
+  input.add:focus { outline: 2px solid var(--primary-color); outline-offset: 0; }
+  input.add::placeholder { color: var(--secondary-text-color); opacity: .8; }
+  .addbar { display: none; gap: 8px; align-items: center; margin-top: 10px; }
+  .addbar.show { display: flex; }
+  .addbar .who { font-weight: 700; font-size: 1.15em; color: var(--primary-color); min-width: 2em; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 6em; }
   .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   .btn {
     font: inherit; border: none; border-radius: 10px; min-height: 48px; padding: 0 16px;
@@ -95,6 +111,7 @@ const STYLES = `
   .btn:disabled { opacity: .5; cursor: default; }
   .empty-state { padding: 16px 8px; text-align: center; color: var(--secondary-text-color); }
   .msg { color: var(--error-color, #db4437); margin-top: 8px; min-height: 1.2em; }
+  .wrap > .msg:empty { display: none; }
 
   dialog {
     border: none; border-radius: 16px; padding: 0; width: min(440px, 94vw);
@@ -133,6 +150,8 @@ class GamesScorerView extends HTMLElement {
     this._subscribing = false;
     this._dialogOpen = false;
     this._pushedHistory = false;
+    this._drafts = {};
+    this._sheetMsg = "";
     this._onPopState = this._onPopState.bind(this);
   }
 
@@ -205,7 +224,28 @@ class GamesScorerView extends HTMLElement {
     const root = this.shadowRoot;
     if (!root.querySelector("style")) {
       root.innerHTML = `<style>${STYLES}</style><div class="wrap"></div><dialog></dialog>`;
-      root.querySelector(".wrap").addEventListener("click", (ev) => this._onSheetClick(ev));
+      const wrap = root.querySelector(".wrap");
+      wrap.addEventListener("click", (ev) => this._onSheetClick(ev));
+      wrap.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && ev.target.matches("input.add")) {
+          ev.preventDefault();
+          this._addScore(ev.target.dataset.player);
+        }
+      });
+      wrap.addEventListener("input", (ev) => {
+        if (ev.target.matches("input.add")) this._drafts[ev.target.dataset.player] = ev.target.value;
+      });
+      wrap.addEventListener("focusin", (ev) => {
+        if (ev.target.matches("input.add")) this._showBar(ev.target.dataset.player);
+      });
+      wrap.addEventListener("focusout", (ev) => {
+        const to = ev.relatedTarget;
+        if (!to || !(to.matches && to.matches("input.add"))) this._showBar(null);
+      });
+      // Keep the score box focused (and the phone keyboard up) when a bar button is pressed.
+      wrap.addEventListener("pointerdown", (ev) => {
+        if (ev.target.closest(".addbar button")) ev.preventDefault();
+      });
       const dlg = root.querySelector("dialog");
       dlg.addEventListener("cancel", (ev) => {
         ev.preventDefault();
@@ -216,6 +256,10 @@ class GamesScorerView extends HTMLElement {
       });
     }
     const wrap = root.querySelector(".wrap");
+
+    // Remember which score box had focus so a refresh doesn't drop the keyboard.
+    const active = root.activeElement;
+    const focusPid = active && active.matches && active.matches("input.add") ? active.dataset.player : null;
 
     if (this._error) {
       wrap.innerHTML = `<div class="empty-state">${esc(this._error)}</div>`;
@@ -243,7 +287,10 @@ class GamesScorerView extends HTMLElement {
       return;
     }
 
-    const totals = totalsFor(game);
+    for (const pid of Object.keys(this._drafts)) {
+      if (!players.some((p) => p.id === pid)) delete this._drafts[pid];
+    }
+
     const cols = players.map(() => "<col>").join("");
     const head = players
       .map(
@@ -251,35 +298,122 @@ class GamesScorerView extends HTMLElement {
           `<th><button class="cell name" data-act="player" data-player="${esc(p.id)}" aria-label="Player ${esc(p.name)}">${esc(p.name)}</button></th>`
       )
       .join("");
-    const body = game.rounds
-      .map((r, i) => {
-        const cells = players
-          .map((p) => {
-            const s = r.scores[p.id];
-            const has = typeof s === "number";
-            return `<td><button class="cell${has ? "" : " empty"}" data-act="score" data-round="${esc(r.id)}" data-player="${esc(p.id)}" aria-label="Round ${i + 1}, ${esc(p.name)}">${has ? s : "–"}</button></td>`;
-          })
-          .join("");
-        return `<tr><td class="rn">${i + 1}</td>${cells}<td></td></tr>`;
+
+    // Each column reads like a paper score sheet: the running total on the
+    // left and the next score on the right; the last line holds the box for
+    // the score still to come.
+    const columns = players
+      .map((p) => {
+        const entries = p.entries;
+        const draft = this._drafts[p.id] ?? "";
+        const box = `<input class="add" data-player="${esc(p.id)}" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="+" aria-label="Next score for ${esc(p.name)}" value="${esc(draft)}">`;
+        if (!entries.length) {
+          return `<td class="col"><div class="line"><div class="l"></div><div class="r">${box}</div></div></td>`;
+        }
+        let total = 0;
+        const lines = entries.map((e, k) => {
+          total += e.value;
+          const left =
+            k === 0
+              ? `<button class="n" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(e.id)}" aria-label="Edit ${esc(p.name)}'s first score">${plain(e.value)}</button>`
+              : plain(total);
+          const next = entries[k + 1];
+          const right = next
+            ? `<button class="n" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(next.id)}" aria-label="Edit ${esc(p.name)}'s score">${signed(next.value)}</button>`
+            : box;
+          return `<div class="line"><div class="l">${left}</div><div class="r">${right}</div></div>`;
+        });
+        return `<td class="col">${lines.join("")}</td>`;
       })
       .join("");
-    const foot = players.map((p) => `<td>${totals[p.id]}</td>`).join("");
+    const foot = players.map((p) => `<td>${plain(sumOf(p))}</td>`).join("");
+    const anyScores = players.some((p) => p.entries.length);
 
     wrap.innerHTML = `
       <div class="scroll">
         <table>
-          <colgroup><col class="num">${cols}<col class="add"></colgroup>
-          <thead><tr><th></th>${head}<th><button class="cell addp" data-act="addplayer" aria-label="Add player">+</button></th></tr></thead>
-          <tbody>${body}</tbody>
-          <tfoot><tr><td class="rn">Σ</td>${foot}<td></td></tr></tfoot>
+          <colgroup>${cols}<col class="add"></colgroup>
+          <thead><tr>${head}<th><button class="cell addp" data-act="addplayer" aria-label="Add player">+</button></th></tr></thead>
+          <tbody><tr>${columns}<td></td></tr></tbody>
+          ${anyScores ? `<tfoot><tr>${foot}<td></td></tr></tfoot>` : ""}
         </table>
       </div>
-      ${game.rounds.length ? "" : `<div class="empty-state">No scores yet.</div>`}
+      <div class="addbar">
+        <div class="who"></div>
+        <button class="btn pm" data-act="negate" aria-label="Make negative or positive">±</button>
+        <button class="btn primary grow" data-act="addscore">Add score</button>
+      </div>
+      <div class="msg">${esc(this._sheetMsg)}</div>
+      ${anyScores ? "" : `<div class="empty-state">Tap a box under a letter to add that player's score.</div>`}
       <div class="actions">
-        <button class="btn primary" data-act="round">+ Add scores</button>
         <button class="btn grow" data-act="new">New game</button>
         ${pastBtn}
       </div>`;
+
+    if (focusPid) {
+      const again = this._addInput(focusPid);
+      if (again) {
+        again.focus({ preventScroll: true });
+        const end = again.value.length;
+        try {
+          again.setSelectionRange(end, end);
+        } catch (_e) {
+          /* not all inputs allow it */
+        }
+      }
+    }
+  }
+
+  _addInput(pid) {
+    return Array.from(this.shadowRoot.querySelectorAll("input.add")).find(
+      (el) => el.dataset.player === pid
+    );
+  }
+
+  _showBar(pid) {
+    this._barPid = pid;
+    const bar = this.shadowRoot.querySelector(".addbar");
+    if (!bar) return;
+    const player = pid && this._player(pid);
+    bar.classList.toggle("show", !!player);
+    if (player) bar.querySelector(".who").textContent = player.name;
+  }
+
+  _flashSheet(text) {
+    this._sheetMsg = text || "";
+    const m = this.shadowRoot.querySelector(".wrap > .msg");
+    if (m) m.textContent = this._sheetMsg;
+  }
+
+  async _addScore(pid) {
+    const input = this._addInput(pid);
+    if (!input) return;
+    const text = input.value;
+    const parsed = parseScore(text);
+    if (!parsed.ok) return this._flashSheet("Use a whole number, like 5 or -2.");
+    if (parsed.value === null) return;
+    this._flashSheet("");
+
+    // Move straight to the next player's box, as play passes to them.
+    const players = this._state.current.players;
+    const idx = players.findIndex((p) => p.id === pid);
+    const next = players[(idx + 1) % players.length];
+    input.value = "";
+    delete this._drafts[pid];
+    const nextInput = next && this._addInput(next.id);
+    if (nextInput) nextInput.focus({ preventScroll: true });
+
+    try {
+      await this._call("add_score", { player_id: pid, value: parsed.value });
+    } catch (err) {
+      this._drafts[pid] = text;
+      const back = this._addInput(pid);
+      if (back) {
+        back.value = text;
+        back.focus();
+      }
+      this._flashSheet(err.message);
+    }
   }
 
   _onSheetClick(ev) {
@@ -287,12 +421,20 @@ class GamesScorerView extends HTMLElement {
     if (!el) return;
     const act = el.dataset.act;
     if (act === "setup") this._openSetup();
-    else if (act === "round") this._openAddRound();
-    else if (act === "score") this._openEditScore(el.dataset.round, el.dataset.player);
+    else if (act === "entry") this._openEditScore(el.dataset.player, el.dataset.entry);
     else if (act === "player") this._openPlayer(el.dataset.player);
     else if (act === "addplayer") this._openAddPlayer();
     else if (act === "new") this._openNewGame();
     else if (act === "past") this._openPast();
+    else if (act === "addscore" && this._barPid) this._addScore(this._barPid);
+    else if (act === "negate" && this._barPid) {
+      const input = this._addInput(this._barPid);
+      if (!input) return;
+      const v = input.value.trim();
+      input.value = v.startsWith("-") ? v.slice(1) : `-${v.replace(/^\+/, "")}`;
+      this._drafts[this._barPid] = input.value;
+      input.focus();
+    }
   }
 
   // ---------- dialog plumbing ----------
@@ -414,96 +556,48 @@ class GamesScorerView extends HTMLElement {
     );
   }
 
-  _openAddRound() {
-    const game = this._state.current;
-    const n = game.rounds.length + 1;
-    const fields = game.players.map((p, i) => this._scoreField(`s${i}`, p.name, "")).join("");
-    this._openDialog(
-      `<h2>Round ${n}</h2>
-       ${fields}
-       <div class="msg"></div>
-       <div class="row">
-         <button class="btn grow" data-x="cancel">Cancel</button>
-         <button class="btn primary grow" data-x="ok">Save round</button>
-       </div>`,
-      (dlg) => {
-        this._wirePlusMinus(dlg);
-        const inputs = Array.from(dlg.querySelectorAll("input[data-score]"));
-        if (inputs.length) inputs[inputs.length - 1].setAttribute("enterkeyhint", "done");
-        const go = () => {
-          const scores = {};
-          let any = false;
-          for (let i = 0; i < inputs.length; i++) {
-            const parsed = parseScore(inputs[i].value);
-            if (!parsed.ok) {
-              inputs[i].focus();
-              return this._setMsg(dlg, `${game.players[i].name}: use a whole number.`);
-            }
-            scores[game.players[i].id] = parsed.value;
-            if (parsed.value !== null) any = true;
-          }
-          if (!any) return this._setMsg(dlg, "Enter at least one score.");
-          this._submit(dlg, () => this._call("add_round", { scores }));
-        };
-        inputs.forEach((input, i) =>
-          input.addEventListener("keydown", (e) => {
-            if (e.key !== "Enter") return;
-            e.preventDefault();
-            if (i < inputs.length - 1) inputs[i + 1].focus();
-            else go();
-          })
-        );
-        dlg.querySelector('[data-x="cancel"]').onclick = () => this._closeDialog();
-        dlg.querySelector('[data-x="ok"]').onclick = go;
-        if (inputs.length) inputs[0].focus();
-      }
-    );
-  }
-
-  _openEditScore(roundId, playerId) {
-    const game = this._state.current;
-    const idx = game.rounds.findIndex((r) => r.id === roundId);
+  _openEditScore(playerId, entryId) {
     const player = this._player(playerId);
-    if (idx < 0 || !player) return;
-    const value = game.rounds[idx].scores[playerId];
+    if (!player) return;
+    const idx = player.entries.findIndex((e) => e.id === entryId);
+    if (idx < 0) return;
+    const value = player.entries[idx].value;
     this._openDialog(
-      `<h2>Round ${idx + 1}</h2>
-       ${this._scoreField("v", player.name, typeof value === "number" ? value : "")}
+      `<h2>${esc(player.name)}: score ${idx + 1}</h2>
+       ${this._scoreField("v", player.name, value)}
        <div class="msg"></div>
        <div class="row">
          <button class="btn grow" data-x="cancel">Cancel</button>
          <button class="btn primary grow" data-x="ok">Save</button>
        </div>
        <div class="row">
-         <button class="btn ghost grow" data-x="clear">Clear this score</button>
-         <button class="btn ghost grow" data-x="delete">Delete round ${idx + 1}</button>
+         <button class="btn ghost grow" data-x="delete">Delete this score</button>
        </div>`,
       (dlg) => {
         this._wirePlusMinus(dlg);
         const input = dlg.querySelector("#v");
         input.setAttribute("enterkeyhint", "done");
-        const save = (score) =>
-          this._submit(dlg, () =>
-            this._call("set_score", { round_id: roundId, player_id: playerId, score })
-          );
         const go = () => {
           const parsed = parseScore(input.value);
-          if (!parsed.ok) return this._setMsg(dlg, "Use a whole number.");
-          save(parsed.value);
+          if (!parsed.ok || parsed.value === null) return this._setMsg(dlg, "Use a whole number.");
+          this._submit(dlg, () =>
+            this._call("set_score", { player_id: playerId, entry_id: entryId, value: parsed.value })
+          );
         };
         input.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), go()));
         dlg.querySelector('[data-x="cancel"]').onclick = () => this._closeDialog();
         dlg.querySelector('[data-x="ok"]').onclick = go;
-        dlg.querySelector('[data-x="clear"]').onclick = () => save(null);
         const del = dlg.querySelector('[data-x="delete"]');
         del.onclick = () => {
           if (!del.classList.contains("danger")) {
             del.classList.remove("ghost");
             del.classList.add("danger");
-            del.textContent = `Tap again to delete round ${idx + 1}`;
+            del.textContent = "Tap again to delete";
             return;
           }
-          this._submit(dlg, () => this._call("delete_round", { round_id: roundId }));
+          this._submit(dlg, () =>
+            this._call("delete_score", { player_id: playerId, entry_id: entryId })
+          );
         };
         input.focus();
         input.select();
@@ -514,9 +608,7 @@ class GamesScorerView extends HTMLElement {
   _openPlayer(playerId) {
     const player = this._player(playerId);
     if (!player) return;
-    const hasScores = this._state.current.rounds.some(
-      (r) => typeof r.scores[playerId] === "number"
-    );
+    const hasScores = player.entries.length > 0;
     this._openDialog(
       `<h2>Player</h2>
        <div class="field"><input id="name" type="text" maxlength="${MAX_NAME}" autocomplete="off" autocapitalize="characters" enterkeyhint="done" value="${esc(player.name)}"></div>
@@ -584,7 +676,7 @@ class GamesScorerView extends HTMLElement {
     const game = this._state.current;
     const names = game.players.map((p) => p.name);
     const joined = names.every((n) => n.length === 1) ? names.join("") : names.join(" ");
-    const keepNote = game.rounds.length
+    const keepNote = game.players.some((p) => p.entries.length)
       ? "This game moves to Past games."
       : "This game has no scores, so it won't be kept.";
     this._openDialog(
@@ -620,7 +712,6 @@ class GamesScorerView extends HTMLElement {
       }
       const items = past
         .map((g) => {
-          const totals = totalsFor(g);
           const when = new Date(g.ended || g.created).toLocaleString(undefined, {
             weekday: "short",
             day: "numeric",
@@ -629,12 +720,12 @@ class GamesScorerView extends HTMLElement {
             minute: "2-digit",
           });
           const scores = g.players
-            .map((p) => `<b>${esc(p.name)}</b> ${totals[p.id]}`)
+            .map((p) => `<b>${esc(p.name)}</b> ${plain(sumOf(p))}`)
             .join(" · ");
           return `<div class="past-item">
             <div class="info">
               <div class="scores">${scores}</div>
-              <div class="when">${esc(when)} · ${g.rounds.length} round${g.rounds.length === 1 ? "" : "s"}</div>
+              <div class="when">${esc(when)}</div>
             </div>
             <button class="btn ghost" data-del="${esc(g.id)}">Delete</button>
           </div>`;
@@ -755,6 +846,6 @@ if (!window.customCards.some((c) => c.type === "games-scorer-card")) {
   window.customCards.push({
     type: "games-scorer-card",
     name: "Games Scorer",
-    description: "A score sheet for card games: letters on top, a row per round, totals at the bottom.",
+    description: "A score sheet for card games: letters on top, scores added one at a time with running totals.",
   });
 }

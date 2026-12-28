@@ -20,7 +20,7 @@ from .const import (
     MAX_NAME_LENGTH,
     MAX_PAST_GAMES,
     MAX_PLAYERS,
-    MAX_ROUNDS,
+    MAX_SCORES,
     MAX_SCORE,
     STORAGE_KEY,
     STORAGE_VERSION,
@@ -53,9 +53,7 @@ def _clean_name(name: Any) -> str:
     return name
 
 
-def _clean_score(score: Any) -> int | None:
-    if score is None:
-        return None
+def _clean_score(score: Any) -> int:
     if isinstance(score, bool) or not isinstance(score, int):
         raise ScorerError("invalid_score", "Score must be a whole number")
     if abs(score) > MAX_SCORE:
@@ -63,17 +61,42 @@ def _clean_score(score: Any) -> int | None:
     return score
 
 
+def _new_player(name: Any) -> dict[str, Any]:
+    return {"id": _new_id(), "name": _clean_name(name), "entries": []}
+
+
 def _new_game(names: list[str]) -> dict[str, Any]:
     return {
         "id": _new_id(),
         "created": dt_util.utcnow().isoformat(),
-        "players": [{"id": _new_id(), "name": _clean_name(n)} for n in names],
-        "rounds": [],
+        "players": [_new_player(n) for n in names],
     }
 
 
+def _migrate_game(game: dict[str, Any]) -> dict[str, Any]:
+    """Turn an early round-based game into per-player score lists."""
+    rounds = game.pop("rounds", None)
+    for player in game.get("players", []):
+        if "entries" not in player:
+            player["entries"] = [
+                {"id": _new_id(), "value": rnd["scores"][player["id"]]}
+                for rnd in rounds or []
+                if isinstance(rnd.get("scores", {}).get(player["id"]), int)
+            ]
+    return game
+
+
+def _has_scores(game: dict[str, Any]) -> bool:
+    return any(p["entries"] for p in game["players"])
+
+
 class ScorerStore:
-    """Holds the games and saves them."""
+    """Holds the games and saves them.
+
+    Each player has their own list of scores, added one at a time as they
+    take their turn (like a Scrabble score sheet), so players can have
+    different numbers of scores.
+    """
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
@@ -87,8 +110,8 @@ class ScorerStore:
     async def async_load(self) -> None:
         data = await self._store.async_load()
         if data:
-            self.current = data.get("current") or _new_game([])
-            self.past = data.get("past") or []
+            self.current = _migrate_game(data.get("current") or _new_game([]))
+            self.past = [_migrate_game(g) for g in data.get("past") or []]
 
     @callback
     def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
@@ -123,23 +146,23 @@ class ScorerStore:
                 return player
         raise ScorerError("not_found", "That player isn't in this game")
 
-    def _round(self, round_id: str) -> dict[str, Any]:
-        for rnd in self.current["rounds"]:
-            if rnd["id"] == round_id:
-                return rnd
-        raise ScorerError("not_found", "That round isn't in this game")
+    def _entry(self, player: dict[str, Any], entry_id: str) -> dict[str, Any]:
+        for entry in player["entries"]:
+            if entry["id"] == entry_id:
+                return entry
+        raise ScorerError("not_found", "That score isn't in this game")
 
     # ----- changes -----
 
     @callback
     def new_game(self, names: list[str] | None = None) -> None:
-        """Start a new game. Keeps the old one as a past game if it has rounds."""
+        """Start a new game. Keeps the old one as a past game if it has scores."""
         if names is None:
             names = [p["name"] for p in self.current["players"]]
         if len(names) > MAX_PLAYERS:
             raise ScorerError("too_many_players", "Too many players")
         game = _new_game(names)
-        if self.current["rounds"]:
+        if _has_scores(self.current):
             self.current["ended"] = dt_util.utcnow().isoformat()
             self.past.insert(0, self.current)
             del self.past[MAX_PAST_GAMES:]
@@ -150,7 +173,7 @@ class ScorerStore:
     def add_player(self, name: str) -> str:
         if len(self.current["players"]) >= MAX_PLAYERS:
             raise ScorerError("too_many_players", "Too many players")
-        player = {"id": _new_id(), "name": _clean_name(name)}
+        player = _new_player(name)
         self.current["players"].append(player)
         self._changed()
         return player["id"]
@@ -162,37 +185,29 @@ class ScorerStore:
 
     @callback
     def remove_player(self, player_id: str) -> None:
+        self.current["players"].remove(self._player(player_id))
+        self._changed()
+
+    @callback
+    def add_score(self, player_id: str, value: Any) -> str:
         player = self._player(player_id)
-        self.current["players"].remove(player)
-        for rnd in self.current["rounds"]:
-            rnd["scores"].pop(player_id, None)
+        if len(player["entries"]) >= MAX_SCORES:
+            raise ScorerError("too_many_scores", "Too many scores")
+        entry = {"id": _new_id(), "value": _clean_score(value)}
+        player["entries"].append(entry)
+        self._changed()
+        return entry["id"]
+
+    @callback
+    def set_score(self, player_id: str, entry_id: str, value: Any) -> None:
+        player = self._player(player_id)
+        self._entry(player, entry_id)["value"] = _clean_score(value)
         self._changed()
 
     @callback
-    def add_round(self, scores: dict[str, Any]) -> str:
-        if len(self.current["rounds"]) >= MAX_ROUNDS:
-            raise ScorerError("too_many_rounds", "Too many rounds")
-        if not self.current["players"]:
-            raise ScorerError("no_players", "Add a player first")
-        clean: dict[str, int | None] = {}
-        for player_id, score in scores.items():
-            self._player(player_id)
-            clean[player_id] = _clean_score(score)
-        rnd = {"id": _new_id(), "scores": clean}
-        self.current["rounds"].append(rnd)
-        self._changed()
-        return rnd["id"]
-
-    @callback
-    def set_score(self, round_id: str, player_id: str, score: Any) -> None:
-        rnd = self._round(round_id)
-        self._player(player_id)
-        rnd["scores"][player_id] = _clean_score(score)
-        self._changed()
-
-    @callback
-    def delete_round(self, round_id: str) -> None:
-        self.current["rounds"].remove(self._round(round_id))
+    def delete_score(self, player_id: str, entry_id: str) -> None:
+        player = self._player(player_id)
+        player["entries"].remove(self._entry(player, entry_id))
         self._changed()
 
     @callback

@@ -3,8 +3,11 @@
 A very simple score sheet for card games in Home Assistant.
 
 - Type a letter (or short name) for each player across the top.
-- Add a round of scores; each round is a row, totals sit at the bottom.
-- Tap any score to change it, clear it or delete the round.
+- Add scores one at a time as each player takes their turn, like a Scrabble
+  score sheet: each line shows the running total on the left and the next
+  score on the right. Players can have different numbers of scores.
+- After a score is added, the next player's box is ready.
+- Tap any score to change or delete it; the totals below it update.
 - Tap a player's letter to rename or remove them, or **+** to add one.
 - **New game** keeps the old game under **Past games**.
 

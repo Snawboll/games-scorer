@@ -11,62 +11,72 @@ async def _ws(client, msg_id, **data):
     return await client.receive_json()
 
 
-async def test_full_game(hass, setup_entry, hass_ws_client):
+def _values(result, index):
+    return [e["value"] for e in result["current"]["players"][index]["entries"]]
+
+
+async def test_scores_one_at_a_time(hass, setup_entry, hass_ws_client):
+    """Matches a paper sheet: players add scores in turn, counts can differ."""
     client = await hass_ws_client(hass)
 
-    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["E", "K", "B"])
+    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A", "B", "C", "D"])
     assert res["success"]
-    players = res["result"]["current"]["players"]
-    assert [p["name"] for p in players] == ["E", "K", "B"]
-    e, k, b = (p["id"] for p in players)
+    a, b, c, d = (p["id"] for p in res["result"]["current"]["players"])
 
-    res = await _ws(client, 2, type=f"{DOMAIN}/add_round", scores={e: 10, k: -5, b: None})
-    assert res["success"]
-    round_id = res["result"]["created_id"]
-    assert res["result"]["current"]["rounds"][0]["scores"] == {e: 10, k: -5, b: None}
+    msg_id = 2
+    for player, value in [(a, 1), (b, 2), (c, 2), (d, 1), (a, 3), (b, -2), (a, 5)]:
+        res = await _ws(client, msg_id, type=f"{DOMAIN}/add_score", player_id=player, value=value)
+        assert res["success"], res
+        msg_id += 1
 
-    res = await _ws(client, 3, type=f"{DOMAIN}/set_score", round_id=round_id, player_id=b, score=7)
-    assert res["success"]
-    assert res["result"]["current"]["rounds"][0]["scores"][b] == 7
+    assert _values(res["result"], 0) == [1, 3, 5]
+    assert _values(res["result"], 1) == [2, -2]
+    assert _values(res["result"], 3) == [1]
+    entry_id = res["result"]["created_id"]
+    assert entry_id == res["result"]["current"]["players"][0]["entries"][2]["id"]
 
-    res = await _ws(client, 4, type=f"{DOMAIN}/rename_player", player_id=k, name="Kel")
+
+async def test_edit_and_delete_score(hass, setup_entry, hass_ws_client):
+    client = await hass_ws_client(hass)
+    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A"])
+    a = res["result"]["current"]["players"][0]["id"]
+    first = (await _ws(client, 2, type=f"{DOMAIN}/add_score", player_id=a, value=4))["result"]["created_id"]
+    await _ws(client, 3, type=f"{DOMAIN}/add_score", player_id=a, value=6)
+
+    res = await _ws(client, 4, type=f"{DOMAIN}/set_score", player_id=a, entry_id=first, value=-3)
+    assert _values(res["result"], 0) == [-3, 6]
+
+    res = await _ws(client, 5, type=f"{DOMAIN}/delete_score", player_id=a, entry_id=first)
+    assert _values(res["result"], 0) == [6]
+
+
+async def test_players_and_games(hass, setup_entry, hass_ws_client):
+    client = await hass_ws_client(hass)
+    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["E", "K"])
+    e, k = (p["id"] for p in res["result"]["current"]["players"])
+    await _ws(client, 2, type=f"{DOMAIN}/add_score", player_id=e, value=10)
+
+    res = await _ws(client, 3, type=f"{DOMAIN}/rename_player", player_id=k, name="Kel")
     assert res["result"]["current"]["players"][1]["name"] == "Kel"
+    res = await _ws(client, 4, type=f"{DOMAIN}/add_player", name="B")
+    assert [p["name"] for p in res["result"]["current"]["players"]] == ["E", "Kel", "B"]
+    b = res["result"]["current"]["players"][2]["id"]
+    res = await _ws(client, 5, type=f"{DOMAIN}/remove_player", player_id=b)
+    assert [p["name"] for p in res["result"]["current"]["players"]] == ["E", "Kel"]
 
     # A new game keeps the old one as a past game, with the same players.
-    res = await _ws(client, 5, type=f"{DOMAIN}/new_game")
-    assert res["success"]
-    assert res["result"]["current"]["rounds"] == []
-    assert [p["name"] for p in res["result"]["current"]["players"]] == ["E", "Kel", "B"]
+    res = await _ws(client, 6, type=f"{DOMAIN}/new_game")
+    assert [p["name"] for p in res["result"]["current"]["players"]] == ["E", "Kel"]
+    assert all(p["entries"] == [] for p in res["result"]["current"]["players"])
     assert len(res["result"]["past"]) == 1
     past_id = res["result"]["past"][0]["id"]
 
-    # An empty game isn't kept.
-    res = await _ws(client, 6, type=f"{DOMAIN}/new_game", players=["A"])
+    # A game with no scores isn't kept.
+    res = await _ws(client, 7, type=f"{DOMAIN}/new_game", players=["A"])
     assert len(res["result"]["past"]) == 1
 
-    res = await _ws(client, 7, type=f"{DOMAIN}/delete_past_game", game_id=past_id)
+    res = await _ws(client, 8, type=f"{DOMAIN}/delete_past_game", game_id=past_id)
     assert res["result"]["past"] == []
-
-
-async def test_edit_and_delete(hass, setup_entry, hass_ws_client):
-    client = await hass_ws_client(hass)
-    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A", "B"])
-    a, b = (p["id"] for p in res["result"]["current"]["players"])
-    r1 = (await _ws(client, 2, type=f"{DOMAIN}/add_round", scores={a: 1, b: 2}))["result"]["created_id"]
-    await _ws(client, 3, type=f"{DOMAIN}/add_round", scores={a: 3, b: 4})
-
-    res = await _ws(client, 4, type=f"{DOMAIN}/set_score", round_id=r1, player_id=a, score=None)
-    assert res["result"]["current"]["rounds"][0]["scores"][a] is None
-
-    res = await _ws(client, 5, type=f"{DOMAIN}/delete_round", round_id=r1)
-    assert len(res["result"]["current"]["rounds"]) == 1
-
-    res = await _ws(client, 6, type=f"{DOMAIN}/remove_player", player_id=b)
-    assert [p["name"] for p in res["result"]["current"]["players"]] == ["A"]
-    assert b not in res["result"]["current"]["rounds"][0]["scores"]
-
-    res = await _ws(client, 7, type=f"{DOMAIN}/add_player", name="C")
-    assert [p["name"] for p in res["result"]["current"]["players"]] == ["A", "C"]
 
 
 async def test_bad_input_is_refused(hass, setup_entry, hass_ws_client):
@@ -74,17 +84,18 @@ async def test_bad_input_is_refused(hass, setup_entry, hass_ws_client):
     res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A"])
     a = res["result"]["current"]["players"][0]["id"]
 
-    res = await _ws(client, 2, type=f"{DOMAIN}/add_round", scores={a: 1.5})
-    assert not res["success"]
-    res = await _ws(client, 3, type=f"{DOMAIN}/add_round", scores={a: True})
-    assert not res["success"]
-    res = await _ws(client, 4, type=f"{DOMAIN}/add_round", scores={"nobody": 1})
+    for i, value in enumerate([1.5, True, None, "3"], start=2):
+        res = await _ws(client, i, type=f"{DOMAIN}/add_score", player_id=a, value=value)
+        assert not res["success"], value
+    res = await _ws(client, 10, type=f"{DOMAIN}/add_score", player_id="nobody", value=1)
     assert res["error"]["code"] == "not_found"
-    res = await _ws(client, 5, type=f"{DOMAIN}/rename_player", player_id=a, name="  ")
+    res = await _ws(client, 11, type=f"{DOMAIN}/add_score", player_id=a, value=10_000_000)
+    assert res["error"]["code"] == "invalid_score"
+    res = await _ws(client, 12, type=f"{DOMAIN}/rename_player", player_id=a, name="  ")
     assert res["error"]["code"] == "invalid_name"
-    res = await _ws(client, 6, type=f"{DOMAIN}/new_game", players=["X" * 13])
+    res = await _ws(client, 13, type=f"{DOMAIN}/new_game", players=["X" * 13])
     assert res["error"]["code"] == "invalid_name"
-    res = await _ws(client, 7, type=f"{DOMAIN}/set_score", round_id="nope", player_id=a, score=1)
+    res = await _ws(client, 14, type=f"{DOMAIN}/set_score", player_id=a, entry_id="nope", value=1)
     assert res["error"]["code"] == "not_found"
 
 
@@ -104,20 +115,44 @@ async def test_subscribe_gets_updates(hass, setup_entry, hass_ws_client):
     assert event["event"]["current"]["players"][0]["name"] == "Z"
 
 
-async def test_scores_survive_restart(hass, setup_entry, hass_ws_client, hass_storage):
+async def test_scores_survive_restart(hass, setup_entry, hass_ws_client):
     client = await hass_ws_client(hass)
     res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A"])
     a = res["result"]["current"]["players"][0]["id"]
-    await _ws(client, 2, type=f"{DOMAIN}/add_round", scores={a: 42})
+    await _ws(client, 2, type=f"{DOMAIN}/add_score", player_id=a, value=42)
     store: ScorerStore = hass.data[DOMAIN]["store"]
     await flush_store(store._store)
 
     fresh = ScorerStore(hass)
     await fresh.async_load()
-    assert fresh.current["rounds"][0]["scores"][a] == 42
+    assert fresh.current["players"][0]["entries"][0]["value"] == 42
+
+
+async def test_old_round_games_are_converted(hass, hass_storage):
+    hass_storage[DOMAIN] = {
+        "version": 1,
+        "key": DOMAIN,
+        "data": {
+            "current": {
+                "id": "g1",
+                "created": "2026-12-28T00:00:00+00:00",
+                "players": [{"id": "pa", "name": "A"}, {"id": "pb", "name": "B"}],
+                "rounds": [
+                    {"id": "r1", "scores": {"pa": 1, "pb": None}},
+                    {"id": "r2", "scores": {"pa": 3, "pb": 2}},
+                ],
+            },
+            "past": [],
+        },
+    }
+    store = ScorerStore(hass)
+    await store.async_load()
+    assert "rounds" not in store.current
+    assert [e["value"] for e in store.current["players"][0]["entries"]] == [1, 3]
+    assert [e["value"] for e in store.current["players"][1]["entries"]] == [2]
 
 
 async def test_not_loaded(hass, hass_ws_client):
-    entry_free_client = await hass_ws_client(hass)
-    res = await _ws(entry_free_client, 1, type=f"{DOMAIN}/get")
+    client = await hass_ws_client(hass)
+    res = await _ws(client, 1, type=f"{DOMAIN}/get")
     assert not res["success"]
