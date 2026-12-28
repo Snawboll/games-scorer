@@ -60,6 +60,10 @@ const PALETTE = [
 
 const colourFor = (index) => PALETTE[index % PALETTE.length];
 
+// Narrowest a player's lane gets before players drop onto another row.
+const LANE_MIN = 76;
+const LANE_GAP = 6;
+
 const STYLES = `
   :host {
     display: block;
@@ -72,42 +76,36 @@ const STYLES = `
   }
   * { box-sizing: border-box; }
   .wrap { padding: 10px 8px 14px; }
-  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  table { border-collapse: separate; border-spacing: 5px 0; width: 100%; table-layout: fixed; }
-  th, td { text-align: center; padding: 0; }
-  col.add { width: 2.8em; }
+  :host([fill]) { display: flex; flex-direction: column; min-height: 100%; }
+  :host([fill]) .wrap { flex: 1; display: flex; flex-direction: column; }
+  :host([fill]) .panel { margin-top: auto; }
 
-  /* Each player's column is a softly tinted lane in their colour. */
-  .lane { background: transparent; background: color-mix(in srgb, var(--pc) 8%, transparent); }
-  thead th { position: sticky; top: 0; z-index: 2; background: var(--gs-card); }
-  thead th.lane-head { padding: 0; }
-  thead th .head {
-    display: block; padding: 8px 0 6px; border-radius: 16px 16px 0 0;
-    background: color-mix(in srgb, var(--pc) 8%, var(--gs-card));
-    border-bottom: 2px solid var(--pc);
+  /* Lanes: one per player. When they don't fit, extra players drop onto
+     another row (the count per row is set from the card's width). */
+  .lanes {
+    display: grid; gap: 10px 6px;
+    grid-template-columns: repeat(var(--per-row, 4), minmax(0, 1fr));
   }
+  .lane {
+    display: flex; flex-direction: column; min-width: 0; border-radius: 16px; overflow: hidden;
+    background: transparent; background: color-mix(in srgb, var(--pc) 8%, transparent);
+  }
+  .lane .head { border-bottom: 2px solid var(--pc); padding: 6px 0 4px; }
+  .lane .lines { padding: 2px 0 4px; }
+  .lane .foot { margin-top: auto; border-top: 2px solid var(--pc); padding: 8px 2px 10px; text-align: center; }
   button.cell {
-    all: unset; display: block; width: 100%; min-height: 48px; line-height: 48px;
-    cursor: pointer; font-size: 1.15em; color: var(--gs-text);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    -webkit-tap-highlight-color: transparent;
+    all: unset; display: flex; justify-content: center; align-items: center; width: 100%; min-height: 48px;
+    cursor: pointer; color: var(--gs-text); -webkit-tap-highlight-color: transparent;
   }
-  button.cell.name { line-height: normal; display: flex; justify-content: center; align-items: center; }
   .chip {
     display: inline-flex; align-items: center; justify-content: center;
     min-width: 42px; height: 42px; padding: 0 10px; border-radius: 21px;
-    background: var(--pc); color: #fff; font-weight: 700; font-size: 1.25em; letter-spacing: .02em;
-    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    background: var(--pc); color: #fff; font-weight: 700; font-size: 1.2em; letter-spacing: .02em;
+    max-width: calc(100% - 8px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     box-shadow: 0 2px 6px color-mix(in srgb, var(--pc) 40%, transparent);
   }
   button.cell.name:active .chip { transform: scale(.95); }
-  button.cell.addp {
-    color: var(--primary-color); font-size: 1.6em; border-radius: 50%;
-    width: 42px; min-height: 42px; line-height: 42px; margin: 8px auto 0; text-align: center;
-    border: 2px dashed color-mix(in srgb, var(--primary-color) 50%, transparent);
-  }
 
-  td.col { vertical-align: top; padding: 2px 0 6px; }
   .line { display: flex; align-items: stretch; min-height: 46px; }
   .line + .line { border-top: 1px solid color-mix(in srgb, var(--pc) 18%, transparent); }
   .line .l, .line .r { flex: 1 1 50%; min-width: 0; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
@@ -131,28 +129,23 @@ const STYLES = `
   }
   input.add:focus { outline: none; border-style: solid; border-color: var(--pc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pc) 25%, transparent); }
   input.add::placeholder { color: var(--pc); opacity: .9; font-weight: 700; }
-
-  tfoot td { position: sticky; bottom: 0; z-index: 2; background: var(--gs-card); padding: 0; }
-  tfoot td .foot {
-    display: block; padding: 8px 2px 10px; border-radius: 0 0 16px 16px;
-    background: color-mix(in srgb, var(--pc) 8%, var(--gs-card));
-    border-top: 2px solid var(--pc);
-  }
   .total {
     display: inline-block; min-width: 2.4em; padding: 4px 10px; border-radius: 14px;
     background: color-mix(in srgb, var(--pc) 18%, transparent); color: var(--gs-text);
     font-weight: 800; font-size: 1.3em; font-variant-numeric: tabular-nums;
   }
-  tfoot td.blank, thead th.blank { background: var(--gs-card); }
 
-  /* Narrow phones with lots of players. */
-  table.many .chip { min-width: 34px; height: 34px; font-size: 1.05em; padding: 0 7px; }
-  table.many .line .l { font-size: .92em; }
-  table.many .line .r, table.many .line .first { font-size: 1em; }
-  table.many .total { font-size: 1.1em; padding: 3px 6px; min-width: 2em; }
-  table.many input.add { font-size: .95em; }
-  table.many { border-spacing: 3px 0; }
-
+  /* The controls stay at the bottom of the screen while the sheet scrolls. */
+  .panel {
+    position: sticky; bottom: 0; z-index: 3; margin: 12px -8px -14px; padding: 8px 8px calc(10px + env(safe-area-inset-bottom, 0px));
+    background: var(--gs-card); border-top: 1px solid var(--gs-line);
+    box-shadow: 0 -4px 14px rgba(0,0,0,.08);
+    border-radius: 0 0 var(--ha-card-border-radius, 12px) var(--ha-card-border-radius, 12px);
+  }
+  :host([fill]) .panel { border-radius: 0; }
+  .panel.adding .actions { display: none; }
+  .panel .actions { margin-top: 0; }
+  .panel .addbar { margin-top: 0; }
   .addbar {
     display: none; gap: 8px; align-items: center; margin-top: 12px; padding: 6px;
     border-radius: 28px; background: color-mix(in srgb, var(--pc, var(--primary-color)) 10%, var(--gs-card));
@@ -160,7 +153,9 @@ const STYLES = `
   .addbar.show { display: flex; }
   .addbar .chip { flex: none; }
   .addbar .btn.add { background: var(--pc, var(--primary-color)); color: #fff; }
+  .addbar .btn.done { background: none; color: var(--gs-muted); }
   .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+  .actions .btn { padding: 0 12px; }
   .btn {
     font: inherit; border: none; border-radius: 24px; min-height: 48px; padding: 0 18px;
     cursor: pointer; background: var(--secondary-background-color, #eee);
@@ -244,6 +239,10 @@ class GamesScorerView extends HTMLElement {
 
   disconnectedCallback() {
     window.removeEventListener("popstate", this._onPopState);
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
     if (this._dialogOpen) this._closeDialog(true);
     if (this._unsub) {
       const unsub = this._unsub;
@@ -350,9 +349,11 @@ class GamesScorerView extends HTMLElement {
     if (!players.length) {
       wrap.innerHTML = `
         <div class="welcome"><div class="big">🃏</div><p>Type a letter for each player to start.</p></div>
-        <div class="actions">
-          <button class="btn primary" data-act="setup">Add players</button>
-          ${pastBtn}
+        <div class="panel">
+          <div class="actions">
+            <button class="btn primary" data-act="setup">Add players</button>
+            ${pastBtn}
+          </div>
         </div>`;
       return;
     }
@@ -361,71 +362,62 @@ class GamesScorerView extends HTMLElement {
       if (!players.some((p) => p.id === pid)) delete this._drafts[pid];
     }
 
-    const cols = players.map(() => "<col>").join("");
-    const head = players
-      .map(
-        (p, i) =>
-          `<th class="lane-head" style="--pc:${colourFor(i)}"><span class="head"><button class="cell name" data-act="player" data-player="${esc(p.id)}" aria-label="Player ${esc(p.name)}"><span class="chip">${esc(p.name)}</span></button></span></th>`
-      )
-      .join("");
-
-    // Each column reads like a paper score sheet: the running total on the
+    // Each lane reads like a paper score sheet: the running total on the
     // left and the next score on the right; the last line holds the box for
     // the score still to come.
     const scoreClass = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "zero");
-    const columns = players
+    const lanes = players
       .map((p, i) => {
-        const pc = `--pc:${colourFor(i)}`;
         const entries = p.entries;
         const draft = this._drafts[p.id] ?? "";
         const box = `<input class="add" data-player="${esc(p.id)}" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="+" aria-label="Next score for ${esc(p.name)}" value="${esc(draft)}">`;
+        let lines;
         if (!entries.length) {
-          return `<td class="col lane" style="${pc}"><div class="line"><div class="l"></div><div class="r">${box}</div></div></td>`;
+          lines = `<div class="line"><div class="l"></div><div class="r">${box}</div></div>`;
+        } else {
+          let total = 0;
+          lines = entries
+            .map((e, k) => {
+              total += e.value;
+              const left =
+                k === 0
+                  ? `<button class="n first" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(e.id)}" aria-label="Edit ${esc(p.name)}'s first score">${plain(e.value)}</button>`
+                  : plain(total);
+              const next = entries[k + 1];
+              const right = next
+                ? `<button class="n ${scoreClass(next.value)}" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(next.id)}" aria-label="Edit ${esc(p.name)}'s score">${signed(next.value)}</button>`
+                : box;
+              return `<div class="line"><div class="l">${left}</div><div class="r">${right}</div></div>`;
+            })
+            .join("");
         }
-        let total = 0;
-        const lines = entries.map((e, k) => {
-          total += e.value;
-          const left =
-            k === 0
-              ? `<button class="n first" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(e.id)}" aria-label="Edit ${esc(p.name)}'s first score">${plain(e.value)}</button>`
-              : plain(total);
-          const next = entries[k + 1];
-          const right = next
-            ? `<button class="n ${scoreClass(next.value)}" data-act="entry" data-player="${esc(p.id)}" data-entry="${esc(next.id)}" aria-label="Edit ${esc(p.name)}'s score">${signed(next.value)}</button>`
-            : box;
-          return `<div class="line"><div class="l">${left}</div><div class="r">${right}</div></div>`;
-        });
-        return `<td class="col lane" style="${pc}">${lines.join("")}</td>`;
+        return `<div class="lane" style="--pc:${colourFor(i)}">
+          <div class="head"><button class="cell name" data-act="player" data-player="${esc(p.id)}" aria-label="Player ${esc(p.name)}"><span class="chip">${esc(p.name)}</span></button></div>
+          <div class="lines">${lines}</div>
+          <div class="foot"><span class="total">${plain(sumOf(p))}</span></div>
+        </div>`;
       })
-      .join("");
-    const foot = players
-      .map(
-        (p, i) =>
-          `<td style="--pc:${colourFor(i)}"><span class="foot"><span class="total">${plain(sumOf(p))}</span></span></td>`
-      )
       .join("");
     const anyScores = players.some((p) => p.entries.length);
 
     wrap.innerHTML = `
-      <div class="scroll">
-        <table class="${players.length >= 5 ? "many" : ""}" style="min-width:${players.length * 48 + 48}px">
-          <colgroup>${cols}<col class="add"></colgroup>
-          <thead><tr>${head}<th class="blank"><button class="cell addp" data-act="addplayer" aria-label="Add player">+</button></th></tr></thead>
-          <tbody><tr>${columns}<td></td></tr></tbody>
-          <tfoot><tr>${foot}<td class="blank"></td></tr></tfoot>
-        </table>
-      </div>
-      <div class="addbar">
-        <span class="chip who"></span>
-        <button class="btn pm" data-act="negate" aria-label="Make negative or positive">±</button>
-        <button class="btn add grow" data-act="addscore">Add score</button>
-      </div>
+      <div class="lanes" style="--per-row:${this._perRow(players.length)}">${lanes}</div>
       <div class="msg">${esc(this._sheetMsg)}</div>
       ${anyScores ? "" : `<div class="empty-state">Tap a box under a letter to add that player's score.</div>`}
-      <div class="actions">
-        <button class="btn outline grow" data-act="new">New game</button>
-        ${pastBtn}
+      <div class="panel">
+        <div class="addbar">
+          <span class="chip who"></span>
+          <button class="btn pm" data-act="negate" aria-label="Make negative or positive">±</button>
+          <button class="btn add grow" data-act="addscore">Add score</button>
+          <button class="btn pm done" data-act="done" aria-label="Done adding scores">✓</button>
+        </div>
+        <div class="actions">
+          <button class="btn outline grow" data-act="addplayer">+ Player</button>
+          <button class="btn outline grow" data-act="new">New game</button>
+          ${pastBtn}
+        </div>
       </div>`;
+    this._watchWidth();
 
     if (focusPid) {
       const again = this._addInput(focusPid);
@@ -441,6 +433,30 @@ class GamesScorerView extends HTMLElement {
     }
   }
 
+  /** How many lanes fit on one row; extra players drop to the next row, balanced. */
+  _perRow(count) {
+    const width = this._width || this.getBoundingClientRect().width || 0;
+    if (!width) return count;
+    const fit = Math.max(1, Math.floor((width - 16 + LANE_GAP) / (LANE_MIN + LANE_GAP)));
+    if (count <= fit) return count;
+    const rows = Math.ceil(count / fit);
+    return Math.ceil(count / rows);
+  }
+
+  _watchWidth() {
+    if (this._resizeObserver || typeof ResizeObserver === "undefined") return;
+    this._resizeObserver = new ResizeObserver((items) => {
+      const width = items[0] && items[0].contentRect.width;
+      if (!width || Math.abs(width - (this._width || 0)) < 1) return;
+      this._width = width;
+      const lanes = this.shadowRoot.querySelector(".lanes");
+      if (lanes && this._state) {
+        lanes.style.setProperty("--per-row", this._perRow(this._state.current.players.length));
+      }
+    });
+    this._resizeObserver.observe(this);
+  }
+
   _addInput(pid) {
     return Array.from(this.shadowRoot.querySelectorAll("input.add")).find(
       (el) => el.dataset.player === pid
@@ -453,6 +469,8 @@ class GamesScorerView extends HTMLElement {
     if (!bar) return;
     const player = pid && this._player(pid);
     bar.classList.toggle("show", !!player);
+    const panel = this.shadowRoot.querySelector(".panel");
+    if (panel) panel.classList.toggle("adding", !!player);
     if (player) {
       const idx = this._state.current.players.indexOf(player);
       bar.style.setProperty("--pc", colourFor(idx));
@@ -508,6 +526,11 @@ class GamesScorerView extends HTMLElement {
     else if (act === "new") this._openNewGame();
     else if (act === "past") this._openPast();
     else if (act === "addscore" && this._barPid) this._addScore(this._barPid);
+    else if (act === "done") {
+      const input = this._barPid && this._addInput(this._barPid);
+      if (input) input.blur();
+      this._showBar(null);
+    }
     else if (act === "negate" && this._barPid) {
       const input = this._addInput(this._barPid);
       if (!input) return;
@@ -900,11 +923,12 @@ class GamesScorerPanel extends HTMLElement {
           font-size: 20px;
         }
         .title { margin-left: 8px; }
-        .content { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-        .sheet { max-width: 720px; margin: 0 auto; background: var(--card-background-color, #fff); min-height: 100%; }
+        .content { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; }
+        .sheet { max-width: 720px; width: 100%; margin: 0 auto; background: var(--card-background-color, #fff); flex: 1; display: flex; flex-direction: column; }
+        games-scorer-view { flex: 1; }
       </style>
       <div class="toolbar"><ha-menu-button></ha-menu-button><div class="title">Scores</div></div>
-      <div class="content"><div class="sheet"><games-scorer-view></games-scorer-view></div></div>`;
+      <div class="content"><div class="sheet"><games-scorer-view fill></games-scorer-view></div></div>`;
     this._menu = this.shadowRoot.querySelector("ha-menu-button");
     this._view = this.shadowRoot.querySelector("games-scorer-view");
   }

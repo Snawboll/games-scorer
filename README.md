@@ -8,7 +8,9 @@ A very simple score sheet for card games in Home Assistant.
   score on the right. Players can have different numbers of scores.
 - After a score is added, the next player's box is ready.
 - Tap any score to change or delete it; the totals below it update.
-- Tap a player's letter to rename or remove them, or **+** to add one.
+- Tap a player's letter to rename or remove them, or **+ Player** to add one.
+- The controls stay at the bottom of the screen, and players drop onto a
+  second row when there isn't room for them side by side.
 - **New game** keeps the old game under **Past games**.
 
 Scores are whole numbers and can be negative (use the **±** button on a phone
