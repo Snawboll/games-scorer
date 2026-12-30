@@ -45,6 +45,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_end_game,
         ws_undo_end_game,
         ws_shuffle_players,
+        ws_rename_game,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -95,11 +96,17 @@ def ws_get(hass, connection, msg) -> None:
         vol.Required("type"): f"{DOMAIN}/new_game",
         vol.Optional("players"): [str],
         vol.Optional("colours"): [int],
+        vol.Optional("name"): str,
     }
 )
 @callback
 def ws_new_game(hass, connection, msg) -> None:
-    _run(hass, connection, msg, lambda s: s.new_game(msg.get("players"), msg.get("colours")))
+    _run(
+        hass,
+        connection,
+        msg,
+        lambda s: s.new_game(msg.get("players"), msg.get("colours"), msg.get("name")),
+    )
 
 
 @websocket_api.websocket_command(
@@ -211,3 +218,11 @@ def ws_undo_end_game(hass, connection, msg) -> None:
 @callback
 def ws_shuffle_players(hass, connection, msg) -> None:
     _run(hass, connection, msg, lambda s: s.shuffle_players())
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/rename_game", vol.Required("name"): str}
+)
+@callback
+def ws_rename_game(hass, connection, msg) -> None:
+    _run(hass, connection, msg, lambda s: s.rename_game(msg["name"]))

@@ -13,6 +13,7 @@
 
 const DOMAIN = "games_scorer";
 const MAX_NAME = 12;
+const MAX_GAME_NAME = 30;
 
 const esc = (value) =>
   String(value ?? "")
@@ -241,6 +242,17 @@ const STYLES = `
   .past-btns { display: flex; flex-direction: column; gap: 4px; flex: none; }
   .past-btns .btn { min-height: 40px; padding: 0 14px; }
   .label { font-size: .85em; font-weight: 600; color: var(--gs-muted); margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+  .game-title {
+    all: unset; display: block; margin: 0 auto 10px; padding: 4px 12px; border-radius: 12px; cursor: pointer;
+    text-align: center; font-size: 1.25em; font-weight: 700; color: var(--gs-text);
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .game-title.unnamed { font-size: .95em; font-weight: 500; color: var(--gs-muted); }
+  .game-title:active { background: var(--secondary-background-color, rgba(0,0,0,.06)); }
+  .past-item .gname { font-weight: 700; margin-bottom: 2px; }
+  .game-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .pick.chosen-game { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
   .label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .label-row .label { margin-bottom: 6px; }
   .btn.small { min-height: 36px; padding: 0 12px; margin-top: 8px; font-size: .95em; }
@@ -498,6 +510,9 @@ class GamesScorerView extends HTMLElement {
     const anyScores = players.some((p) => p.entries.length);
 
     wrap.innerHTML = `
+      <button class="game-title${game.name ? "" : " unnamed"}" data-act="rename" aria-label="Name this game">${
+        game.name ? esc(game.name) : "Name this game"
+      }</button>
       ${
         finished
           ? `<div class="banner"><div class="big">🏆 ${esc(winnerText(game))}</div><div class="sub">${game.low_wins ? "Lowest score wins" : "Highest score wins"}</div></div>`
@@ -627,6 +642,7 @@ class GamesScorerView extends HTMLElement {
     else if (act === "new") this._openNewGame();
     else if (act === "past") this._openPast();
     else if (act === "end") this._openEndGame();
+    else if (act === "rename") this._openRenameGame();
     else if (act === "shuffle") {
       el.disabled = true;
       this._call("shuffle_players").catch((err) => {
@@ -857,6 +873,75 @@ class GamesScorerView extends HTMLElement {
     return names;
   }
 
+  /** Game names used before, most recent first, no repeats. */
+  _knownGameNames() {
+    const seen = new Set();
+    const names = [];
+    for (const g of [this._state.current, ...this._state.past]) {
+      const n = (g.name || "").trim();
+      if (n && !seen.has(n.toLowerCase())) {
+        seen.add(n.toLowerCase());
+        names.push(n);
+      }
+    }
+    return names;
+  }
+
+  /** Markup for the game-name box plus chips of names used before. */
+  _gameNameField(current) {
+    const known = this._knownGameNames();
+    return `<div class="label">Game</div>
+       ${
+         known.length
+           ? `<div class="game-chips">${known
+               .map((n) => `<button class="pick" data-game="${esc(n)}">${esc(n)}</button>`)
+               .join("")}</div>`
+           : ""
+       }
+       <div class="field"><input id="gamename" type="text" maxlength="${MAX_GAME_NAME}" autocomplete="off" autocapitalize="words" enterkeyhint="done" placeholder="Name this game (optional)" value="${esc(current || "")}"></div>`;
+  }
+
+  _wireGameNameField(dlg) {
+    const input = dlg.querySelector("#gamename");
+    const mark = () => {
+      const v = input.value.trim().toLowerCase();
+      dlg.querySelectorAll("[data-game]").forEach((b) =>
+        b.classList.toggle("chosen-game", b.dataset.game.toLowerCase() === v)
+      );
+    };
+    dlg.querySelectorAll("[data-game]").forEach((b) => {
+      b.onclick = () => {
+        input.value = input.value.trim().toLowerCase() === b.dataset.game.toLowerCase() ? "" : b.dataset.game;
+        mark();
+      };
+    });
+    input.addEventListener("input", mark);
+    mark();
+    return input;
+  }
+
+  _openRenameGame() {
+    const game = this._state.current;
+    this._openDialog(
+      `<h2>Name this game</h2>
+       ${this._gameNameField(game.name)}
+       <div class="msg"></div>
+       <div class="row">
+         <button class="btn grow" data-x="cancel">Cancel</button>
+         <button class="btn primary grow" data-x="ok">Save</button>
+       </div>`,
+      (dlg) => {
+        const input = this._wireGameNameField(dlg);
+        const go = () =>
+          this._submit(dlg, () => this._call("rename_game", { name: input.value.trim() }));
+        input.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), go()));
+        dlg.querySelector('[data-x="cancel"]').onclick = () => this._closeDialog();
+        dlg.querySelector('[data-x="ok"]').onclick = go;
+        input.focus();
+      }
+    );
+  }
+
   /** Pick who's playing: tap past players, or add a new one by name. */
   _openNewGame() {
     const game = this._state.current;
@@ -876,6 +961,7 @@ class GamesScorerView extends HTMLElement {
     this._openDialog(
       `<h2>${fresh ? "Who's playing?" : "New game"}</h2>
        ${note ? `<p>${note}</p>` : ""}
+       ${this._gameNameField(game.name)}
        <div class="label-row"><div class="label">Playing, in turn order</div><button class="btn ghost small" data-x="shuffle">🔀 Shuffle</button></div>
        <div class="chosen"></div>
        ${
@@ -957,6 +1043,13 @@ class GamesScorerView extends HTMLElement {
           chosen = shuffled(chosen);
           draw();
         };
+        const gameName = this._wireGameNameField(dlg);
+        gameName.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            input.focus();
+          }
+        });
         start.onclick = () => {
           if (input.value.trim()) add();
           if (!chosen.length) return;
@@ -964,6 +1057,7 @@ class GamesScorerView extends HTMLElement {
             this._call("new_game", {
               players: chosen.map((c) => c.name),
               colours: chosen.map((c) => c.colour),
+              name: gameName.value.trim(),
             })
           );
         };
@@ -1037,6 +1131,7 @@ class GamesScorerView extends HTMLElement {
             .join("");
           return `<div class="past-item">
             <div class="info">
+              ${g.name ? `<div class="gname">${esc(g.name)}</div>` : ""}
               <div class="scores">${scores}</div>
               <div class="result">${result}</div>
               <div class="when">${esc(when)}</div>

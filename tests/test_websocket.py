@@ -279,3 +279,27 @@ async def test_shuffle_needs_two_players(hass, setup_entry, hass_ws_client):
     await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A"])
     res = await _ws(client, 2, type=f"{DOMAIN}/shuffle_players")
     assert res["error"]["code"] == "too_few_players"
+
+
+async def test_game_names(hass, setup_entry, hass_ws_client):
+    client = await hass_ws_client(hass)
+    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A", "B"], name="  Rummy  ")
+    assert res["result"]["current"]["name"] == "Rummy"
+    a = res["result"]["current"]["players"][0]["id"]
+    await _ws(client, 2, type=f"{DOMAIN}/add_score", player_id=a, value=5)
+
+    # New game with no name given keeps the same game name.
+    res = await _ws(client, 3, type=f"{DOMAIN}/new_game")
+    assert res["result"]["current"]["name"] == "Rummy"
+    assert res["result"]["past"][0]["name"] == "Rummy"
+
+    # An empty name means unnamed.
+    res = await _ws(client, 4, type=f"{DOMAIN}/new_game", players=["A"], name="")
+    assert "name" not in res["result"]["current"]
+
+    res = await _ws(client, 5, type=f"{DOMAIN}/rename_game", name="Five Hundred")
+    assert res["result"]["current"]["name"] == "Five Hundred"
+    res = await _ws(client, 6, type=f"{DOMAIN}/rename_game", name="")
+    assert "name" not in res["result"]["current"]
+    res = await _ws(client, 7, type=f"{DOMAIN}/rename_game", name="x" * 31)
+    assert res["error"]["code"] == "invalid_name"

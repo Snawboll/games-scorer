@@ -18,6 +18,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    MAX_GAME_NAME_LENGTH,
     MAX_NAME_LENGTH,
     MAX_PAST_GAMES,
     MAX_PLAYERS,
@@ -62,19 +63,38 @@ def _clean_score(score: Any) -> int:
     return score
 
 
+def _clean_game_name(name: Any) -> str:
+    """A game's name, like "Rummy". Empty means unnamed."""
+    if name is None:
+        return ""
+    if not isinstance(name, str):
+        raise ScorerError("invalid_name", "Game name must be text")
+    name = " ".join(name.split())
+    if len(name) > MAX_GAME_NAME_LENGTH:
+        raise ScorerError(
+            "invalid_name", f"Game name can be at most {MAX_GAME_NAME_LENGTH} characters"
+        )
+    return name
+
+
 def _new_player(name: Any, colour: int) -> dict[str, Any]:
     """A player. The colour stays with them when the turn order changes."""
     return {"id": _new_id(), "name": _clean_name(name), "colour": colour, "entries": []}
 
 
-def _new_game(names: list[str], colours: list[int] | None = None) -> dict[str, Any]:
+def _new_game(
+    names: list[str], colours: list[int] | None = None, game_name: str = ""
+) -> dict[str, Any]:
     if colours is None or len(colours) != len(names):
         colours = list(range(len(names)))
-    return {
+    game: dict[str, Any] = {
         "id": _new_id(),
         "created": dt_util.utcnow().isoformat(),
         "players": [_new_player(n, c) for n, c in zip(names, colours, strict=True)],
     }
+    if game_name:
+        game["name"] = game_name
+    return game
 
 
 def _free_colour(game: dict[str, Any]) -> int:
@@ -169,9 +189,15 @@ class ScorerStore:
 
     @callback
     def new_game(
-        self, names: list[str] | None = None, colours: list[int] | None = None
+        self,
+        names: list[str] | None = None,
+        colours: list[int] | None = None,
+        game_name: str | None = None,
     ) -> None:
         """Start a new game. Keeps the old one as a past game if it has scores."""
+        if game_name is None:
+            game_name = self.current.get("name", "")
+        game_name = _clean_game_name(game_name)
         if names is None:
             names = [p["name"] for p in self.current["players"]]
             colours = [p.get("colour", i) for i, p in enumerate(self.current["players"])]
@@ -183,7 +209,7 @@ class ScorerStore:
             or any(isinstance(c, bool) or not isinstance(c, int) or c < 0 for c in colours)
         ):
             colours = None
-        game = _new_game(names, colours)
+        game = _new_game(names, colours, game_name)
         self._save_current_to_past()
         self.current = game
         self._changed()
@@ -246,6 +272,16 @@ class ScorerStore:
         self.current["players"].append(player)
         self._changed()
         return player["id"]
+
+    @callback
+    def rename_game(self, game_name: str) -> None:
+        """Name (or rename) the current game. Empty clears the name."""
+        game_name = _clean_game_name(game_name)
+        if game_name:
+            self.current["name"] = game_name
+        else:
+            self.current.pop("name", None)
+        self._changed()
 
     @callback
     def shuffle_players(self) -> None:
