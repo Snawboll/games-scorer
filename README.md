@@ -20,7 +20,8 @@ A very simple score sheet for card games in Home Assistant.
   wins, then names the winner (ties share it). **Undo end** reopens the game.
 - Games are saved automatically. **New game** keeps the old game under
   **Past games**, and **Load** there brings a past game back (the game you
-  were on is saved first).
+  were on is saved first). Each past game shows its name, scores, winner,
+  date and number of rounds (the most scores any one player has).
 
 Scores are whole numbers and can be negative (type the minus on the
 keyboard). Everything is stored in Home Assistant, so it

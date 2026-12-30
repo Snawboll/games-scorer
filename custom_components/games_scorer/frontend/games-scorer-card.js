@@ -89,6 +89,14 @@ const winnerText = (game) => {
   return `Tie: ${list} on ${score}`;
 };
 
+/** Rounds played: the most scores any one player has in the game. */
+const roundsOf = (game) => game.players.reduce((m, p) => Math.max(m, p.entries.length), 0);
+
+const roundsText = (game) => {
+  const n = roundsOf(game);
+  return `${n} round${n === 1 ? "" : "s"}`;
+};
+
 const gameDate = (game) =>
   new Date(game.finished_at || game.saved_at || game.ended || game.created).toLocaleString(undefined, {
     weekday: "short",
@@ -1134,7 +1142,7 @@ class GamesScorerView extends HTMLElement {
               ${g.name ? `<div class="gname">${esc(g.name)}</div>` : ""}
               <div class="scores">${scores}</div>
               <div class="result">${result}</div>
-              <div class="when">${esc(when)}</div>
+              <div class="when">${esc(when)} · ${roundsText(g)}</div>
             </div>
             <div class="past-btns">
               <button class="btn outline" data-load="${esc(g.id)}">Load</button>
