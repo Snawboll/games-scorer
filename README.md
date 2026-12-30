@@ -3,7 +3,8 @@
 A very simple score sheet for card games in Home Assistant.
 
 - Pick who's playing: tap players from past games, or add a new one by
-  name or letter.
+  name or letter. **Shuffle** randomises the turn order, on the New game
+  screen or on the sheet until the first score. Each player keeps their colour.
 - Add scores one at a time as each player takes their turn, like a Scrabble
   score sheet: each line shows the running total on the left and the next
   score on the right. Players can have different numbers of scores.

@@ -232,3 +232,50 @@ async def test_load_skips_empty_current_game(hass, setup_entry, hass_ws_client):
     await _ws(client, 3, type=f"{DOMAIN}/new_game")  # empty game now current
     res = await _ws(client, 4, type=f"{DOMAIN}/load_game", game_id=first_id)
     assert res["result"]["past"] == []
+
+
+async def test_shuffle_turn_order(hass, setup_entry, hass_ws_client):
+    """Shuffling changes the order, keeps each player's colour, and stops once scored."""
+    client = await hass_ws_client(hass)
+    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A", "B", "C", "D"])
+    players = res["result"]["current"]["players"]
+    colours = {p["id"]: p["colour"] for p in players}
+    assert sorted(colours.values()) == [0, 1, 2, 3]
+    order = [p["id"] for p in players]
+
+    res = await _ws(client, 2, type=f"{DOMAIN}/shuffle_players")
+    assert res["success"]
+    shuffled = res["result"]["current"]["players"]
+    assert [p["id"] for p in shuffled] != order
+    assert sorted(p["id"] for p in shuffled) == sorted(order)
+    assert all(p["colour"] == colours[p["id"]] for p in shuffled)
+
+    res = await _ws(client, 3, type=f"{DOMAIN}/shuffle_players")
+    assert res["success"]
+
+    first = shuffled[0]["id"]
+    await _ws(client, 4, type=f"{DOMAIN}/add_score", player_id=first, value=5)
+    res = await _ws(client, 5, type=f"{DOMAIN}/shuffle_players")
+    assert res["error"]["code"] == "has_scores"
+
+
+async def test_colours_given_and_added(hass, setup_entry, hass_ws_client):
+    client = await hass_ws_client(hass)
+    res = await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A", "B"], colours=[3, 1])
+    assert [p["colour"] for p in res["result"]["current"]["players"]] == [3, 1]
+    res = await _ws(client, 2, type=f"{DOMAIN}/add_player", name="C")
+    assert res["result"]["current"]["players"][2]["colour"] == 0
+    # Bad colour lists fall back to the usual order.
+    res = await _ws(client, 3, type=f"{DOMAIN}/new_game", players=["A", "B"], colours=[1, 1])
+    assert [p["colour"] for p in res["result"]["current"]["players"]] == [0, 1]
+    # New game with no players keeps everyone's colour.
+    await _ws(client, 4, type=f"{DOMAIN}/new_game", players=["X", "Y"], colours=[5, 2])
+    res = await _ws(client, 5, type=f"{DOMAIN}/new_game")
+    assert [p["colour"] for p in res["result"]["current"]["players"]] == [5, 2]
+
+
+async def test_shuffle_needs_two_players(hass, setup_entry, hass_ws_client):
+    client = await hass_ws_client(hass)
+    await _ws(client, 1, type=f"{DOMAIN}/new_game", players=["A"])
+    res = await _ws(client, 2, type=f"{DOMAIN}/shuffle_players")
+    assert res["error"]["code"] == "too_few_players"

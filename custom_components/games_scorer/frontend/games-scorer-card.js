@@ -52,6 +52,31 @@ const PALETTE = [
 
 const colourFor = (index) => PALETTE[index % PALETTE.length];
 
+/** A player's own colour; it stays with them when the turn order changes. */
+const playerColour = (player, index) =>
+  colourFor(Number.isInteger(player.colour) ? player.colour : index);
+
+const freeColour = (list) => {
+  const used = new Set(list.map((p) => p.colour));
+  let c = 0;
+  while (used.has(c)) c += 1;
+  return c;
+};
+
+/** Shuffle a copy of the list, making sure the order changes when it can. */
+const shuffled = (list) => {
+  if (list.length < 2) return list.slice();
+  for (let tries = 0; tries < 20; tries++) {
+    const out = list.slice();
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    if (out.some((x, i) => x !== list[i])) return out;
+  }
+  return list.slice().reverse();
+};
+
 /** "E wins with 120" or "Tie: A and B on 50" for a finished game. */
 const winnerText = (game) => {
   const winners = game.players.filter((p) => (game.winners || []).includes(p.id));
@@ -216,6 +241,9 @@ const STYLES = `
   .past-btns { display: flex; flex-direction: column; gap: 4px; flex: none; }
   .past-btns .btn { min-height: 40px; padding: 0 14px; }
   .label { font-size: .85em; font-weight: 600; color: var(--gs-muted); margin: 14px 0 6px; text-transform: uppercase; letter-spacing: .04em; }
+  .label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .label-row .label { margin-bottom: 6px; }
+  .btn.small { min-height: 36px; padding: 0 12px; margin-top: 8px; font-size: .95em; }
   .chosen, .known { display: flex; flex-wrap: wrap; gap: 6px; }
   .chosen { min-height: 44px; align-items: center; }
   .hint { color: var(--gs-muted); font-size: .95em; }
@@ -460,7 +488,7 @@ class GamesScorerView extends HTMLElement {
             .join("");
         }
         const won = finished && winners.includes(p.id);
-        return `<div class="lane${won ? " won" : ""}" style="--pc:${colourFor(i)}">
+        return `<div class="lane${won ? " won" : ""}" style="--pc:${playerColour(p, i)}">
           <div class="head"><button class="cell name" data-act="player" data-player="${esc(p.id)}" aria-label="Player ${esc(p.name)}"><span class="chip">${esc(p.name)}</span></button></div>
           <div class="lines">${lines}</div>
           <div class="foot"><span class="total">${won ? "🏆 " : ""}${plain(sumOf(p))}</span></div>
@@ -484,7 +512,13 @@ class GamesScorerView extends HTMLElement {
             finished
               ? `<button class="btn outline grow" data-act="undoend">Undo end</button>`
               : `<button class="btn outline grow" data-act="addplayer">+ Player</button>
-                 <button class="btn outline grow" data-act="end"${anyScores ? "" : " disabled"}>End game</button>`
+                 ${
+                   anyScores
+                     ? `<button class="btn outline grow" data-act="end">End game</button>`
+                     : players.length > 1
+                     ? `<button class="btn outline grow" data-act="shuffle" aria-label="Shuffle the turn order">🔀 Shuffle</button>`
+                     : ""
+                 }`
           }
           <button class="btn outline grow" data-act="new">New game</button>
           ${pastBtn}
@@ -593,6 +627,13 @@ class GamesScorerView extends HTMLElement {
     else if (act === "new") this._openNewGame();
     else if (act === "past") this._openPast();
     else if (act === "end") this._openEndGame();
+    else if (act === "shuffle") {
+      el.disabled = true;
+      this._call("shuffle_players").catch((err) => {
+        el.disabled = false;
+        this._flashSheet(err.message);
+      });
+    }
     else if (act === "undoend") {
       el.disabled = true;
       this._call("undo_end_game").catch((err) => {
@@ -827,12 +868,15 @@ class GamesScorerView extends HTMLElement {
       ? "The game you're on is saved to Past games, where you can load it again."
       : "The game you're on has no scores, so it won't be kept.";
     const known = this._knownNames();
-    let chosen = game.players.map((p) => p.name);
+    let chosen = game.players.map((p, i) => ({
+      name: p.name,
+      colour: Number.isInteger(p.colour) ? p.colour : i,
+    }));
 
     this._openDialog(
       `<h2>${fresh ? "Who's playing?" : "New game"}</h2>
        ${note ? `<p>${note}</p>` : ""}
-       <div class="label">Playing, in turn order</div>
+       <div class="label-row"><div class="label">Playing, in turn order</div><button class="btn ghost small" data-x="shuffle">🔀 Shuffle</button></div>
        <div class="chosen"></div>
        ${
          known.length
@@ -852,15 +896,16 @@ class GamesScorerView extends HTMLElement {
       (dlg) => {
         const input = dlg.querySelector("#name");
         const start = dlg.querySelector('[data-x="ok"]');
-        const has = (name) => chosen.some((n) => n.toLowerCase() === name.toLowerCase());
+        const has = (name) => chosen.some((c) => c.name.toLowerCase() === name.toLowerCase());
+        const shuffleBtn = dlg.querySelector('[data-x="shuffle"]');
 
         const draw = () => {
           const box = dlg.querySelector(".chosen");
           box.innerHTML = chosen.length
             ? chosen
                 .map(
-                  (n, i) =>
-                    `<button class="pick on" style="--pc:${colourFor(i)}" data-remove="${i}" aria-label="Remove ${esc(n)}">${esc(n)} <span class="x">✕</span></button>`
+                  (c, i) =>
+                    `<button class="pick on" style="--pc:${colourFor(c.colour)}" data-remove="${i}" aria-label="Remove ${esc(c.name)}">${esc(c.name)} <span class="x">✕</span></button>`
                 )
                 .join("")
             : `<div class="hint">Tap a player below, or add a new one.</div>`;
@@ -881,15 +926,16 @@ class GamesScorerView extends HTMLElement {
             knownBox.querySelectorAll("[data-name]").forEach((b) => {
               b.onclick = () => {
                 const n = b.dataset.name;
-                if (has(n)) chosen = chosen.filter((c) => c.toLowerCase() !== n.toLowerCase());
+                if (has(n)) chosen = chosen.filter((c) => c.name.toLowerCase() !== n.toLowerCase());
                 else if (chosen.length >= 12) return this._setMsg(dlg, "Up to 12 players.");
-                else chosen.push(n);
+                else chosen.push({ name: n, colour: freeColour(chosen) });
                 this._setMsg(dlg, "");
                 draw();
               };
             });
           }
           start.disabled = !chosen.length;
+          shuffleBtn.disabled = chosen.length < 2;
         };
 
         const add = () => {
@@ -897,7 +943,7 @@ class GamesScorerView extends HTMLElement {
           if (!n) return;
           if (has(n)) return this._setMsg(dlg, `${n} is already playing.`);
           if (chosen.length >= 12) return this._setMsg(dlg, "Up to 12 players.");
-          chosen.push(n);
+          chosen.push({ name: n, colour: freeColour(chosen) });
           input.value = "";
           this._setMsg(dlg, "");
           draw();
@@ -907,10 +953,19 @@ class GamesScorerView extends HTMLElement {
         input.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), add()));
         dlg.querySelector('[data-x="add"]').onclick = add;
         dlg.querySelector('[data-x="cancel"]').onclick = () => this._closeDialog();
+        shuffleBtn.onclick = () => {
+          chosen = shuffled(chosen);
+          draw();
+        };
         start.onclick = () => {
           if (input.value.trim()) add();
           if (!chosen.length) return;
-          this._submit(dlg, () => this._call("new_game", { players: chosen }));
+          this._submit(dlg, () =>
+            this._call("new_game", {
+              players: chosen.map((c) => c.name),
+              colours: chosen.map((c) => c.colour),
+            })
+          );
         };
         draw();
         if (!known.length) input.focus();
@@ -977,7 +1032,7 @@ class GamesScorerView extends HTMLElement {
           const scores = g.players
             .map(
               (p, i) =>
-                `<span class="ps" style="--pc:${colourFor(i)}"><span class="dot"></span><b>${esc(p.name)}</b> ${plain(sumOf(p))}</span>`
+                `<span class="ps" style="--pc:${playerColour(p, i)}"><span class="dot"></span><b>${esc(p.name)}</b> ${plain(sumOf(p))}</span>`
             )
             .join("");
           return `<div class="past-item">
